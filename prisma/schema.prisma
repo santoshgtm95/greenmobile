@@ -577,6 +577,10 @@ model ServiceItem {
   /// PART | LABOR | OTHER
   type           String
   createdAt      String
+  /// Where the cost was paid from when the line was added; null = cash in hand.
+  costShopAccountId String?
+  /// True when adding the line paid its cost (unitCost * quantity).
+  costMoneyLinked   Boolean @default(false)
 
   serviceOrder ServiceOrder @relation(fields: [serviceOrderId], references: [id], onDelete: Cascade)
   product      Product?     @relation(fields: [productId], references: [id], onDelete: Restrict)

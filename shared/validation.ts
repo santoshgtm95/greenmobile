@@ -1151,6 +1151,9 @@ export const zAddServiceItem = z.object({
   unitCost: zMinor.default(0),
   sellingPrice: zMinor,
   type: zServiceItemType,
+  /** Pay the cost (unitCost × quantity) now, out of cash in hand or costShopAccountId. Not for stock parts. */
+  payCost: z.boolean().default(false),
+  costShopAccountId: zId.optional(),
 });
 
 export const zAddServicePayment = z

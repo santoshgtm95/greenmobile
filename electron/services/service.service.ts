@@ -381,8 +381,8 @@ function recalculateTotals(serviceOrderId: string, db: Db): void {
   const totals = db
     .prepare(
       `SELECT COALESCE(SUM(total), 0) AS finalCost,
-              COALESCE(SUM(CASE WHEN type = 'PART' THEN unitCost * quantity ELSE 0 END), 0)
-                AS partsCost
+              -- Stock parts and anything bought in for the job (an outside repair, a part).
+              COALESCE(SUM(unitCost * quantity), 0) AS partsCost
          FROM "ServiceItem" WHERE serviceOrderId = ?`,
     )
     .get(serviceOrderId) as { finalCost: number; partsCost: number };
@@ -448,10 +448,19 @@ export function addServiceItem(
     const total = multiplyMoney(input.sellingPrice, input.quantity);
     const itemId = newId();
 
+    // Buying the part or outside service for the job: the cost leaves the drawer or account now.
+    const costPaid = input.payCost && !input.productId ? multiplyMoney(unitCost, input.quantity) : 0;
+    const costShopAccountId = costPaid > 0 ? (input.costShopAccountId ?? null) : null;
+    moveMoney(
+      { shopAccountId: costShopAccountId, amount: -costPaid, source: 'Service cost', reference: order.serviceNumber, notes: description },
+      actor,
+      db,
+    );
+
     db.prepare(
       `INSERT INTO "ServiceItem" (id, serviceOrderId, productId, description, quantity,
-         unitCost, sellingPrice, total, type, createdAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unitCost, sellingPrice, total, type, createdAt, costShopAccountId, costMoneyLinked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       itemId,
       input.serviceOrderId,
@@ -463,6 +472,8 @@ export function addServiceItem(
       total,
       input.type,
       nowInstant(),
+      costShopAccountId,
+      costPaid > 0 ? 1 : 0,
     );
 
     recalculateTotals(input.serviceOrderId, db);
@@ -493,7 +504,8 @@ export function removeServiceItem(
   return transaction(() => {
     const item = db
       .prepare(
-        `SELECT id, serviceOrderId, productId, description, quantity, unitCost, type
+        `SELECT id, serviceOrderId, productId, description, quantity, unitCost, type,
+                costShopAccountId, costMoneyLinked
            FROM "ServiceItem" WHERE id = ?`,
       )
       .get(itemId) as
@@ -505,6 +517,8 @@ export function removeServiceItem(
           quantity: number;
           unitCost: number;
           type: string;
+          costShopAccountId: string | null;
+          costMoneyLinked: number;
         }
       | undefined;
     if (!item) throw errors.notFound('service line');
@@ -527,6 +541,22 @@ export function removeServiceItem(
           allowNegative: true,
         },
         { allowNegativeStock: settings.allowNegativeStock },
+        db,
+      );
+    }
+
+    // A cost paid when the line was added goes back where it came from.
+    if (item.costMoneyLinked) {
+      moveMoney(
+        {
+          shopAccountId: item.costShopAccountId,
+          amount: multiplyMoney(item.unitCost, item.quantity),
+          source: 'Reversal',
+          reference: order.serviceNumber,
+          notes: `Removed ${item.description}`,
+          reversal: true,
+        },
+        actor,
         db,
       );
     }
@@ -669,11 +699,11 @@ export function changeServiceStatus(
     }
 
     if (input.status === 'DELIVERED') {
-      // A job priced only by its estimate has no lines, so nothing is owed on
-      // paper. Charge it now — as a labour line, so reports and receipts see it.
-      const { items } = getServiceOrder(input.serviceOrderId, db);
+      // A job priced only by its estimate has no charged lines (cost lines charge
+      // nothing), so nothing is owed on paper. Charge it now — as a labour line,
+      // so reports and receipts see it.
       const charge = input.charge ?? order.estimatedCost;
-      if (items.length === 0 && charge > 0) {
+      if (order.finalCost === 0 && charge > 0) {
         addServiceItem(
           {
             serviceOrderId: order.id,
@@ -682,6 +712,7 @@ export function changeServiceStatus(
             unitCost: 0,
             sellingPrice: charge,
             type: 'LABOR',
+            payCost: false,
           },
           actor,
           db,

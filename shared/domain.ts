@@ -411,13 +411,14 @@ export const SERVICE_BOARD_STATUSES: readonly ServiceStatus[] = [
   "DELIVERED",
 ];
 
-export const SERVICE_ITEM_TYPES = ["PART", "LABOR", "OTHER"] as const;
+export const SERVICE_ITEM_TYPES = ["PART", "LABOR", "OTHER", "TAX"] as const;
 export type ServiceItemType = (typeof SERVICE_ITEM_TYPES)[number];
 
 export const SERVICE_ITEM_TYPE_LABELS: Record<ServiceItemType, string> = {
   PART: "Part",
   LABOR: "Labour",
   OTHER: "Other",
+  TAX: "Tax payment",
 };
 
 // -----------------------------------------------------------------------------

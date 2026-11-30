@@ -1939,14 +1939,31 @@ function cashParties(notes: Array<string | null>, db: Db): Map<string, CashParty
   const found = new Map<string, CashParty>();
   if (tokens.length === 0) return found;
   const rows = db
-    .prepare(`SELECT * FROM (${CASH_PARTY_SELECT}) p WHERE p.ref IN (${tokens.map(() => '?').join(',')})`)
-    .all(...tokens) as Array<CashParty & { ref: string }>;
+    .prepare(`SELECT * FROM (${CASH_PARTY_SELECT}) p WHERE p.ref IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(tokens)) as Array<CashParty & { ref: string }>;
   for (const { ref, ...party } of rows) {
     // "-" or a bare bank name means no account was given (cash).
     const account = party.partyAccount?.replace(/ · $/, '').trim();
     found.set(ref, { ...party, partyAccount: account && account !== '-' && !account.endsWith('· -') ? account : null });
   }
   return found;
+}
+
+/**
+ * Ids (as a JSON array) of the rows whose text holds the reference number of a
+ * customer matching the search. The customers are looked up once, not per row:
+ * a correlated lookup per row hung the app on a few thousand entries.
+ */
+function partySearchIds(search: string, rows: Array<{ id: string; text: string | null }>, db: Db): string {
+  const refs = new Set(
+    (
+      db
+        .prepare(`SELECT p.ref FROM (${CASH_PARTY_SELECT}) p WHERE p.partyName LIKE ? COLLATE NOCASE`)
+        .all(`%${search}%`) as Array<{ ref: string }>
+    ).map((r) => r.ref),
+  );
+  if (refs.size === 0) return '[]';
+  return JSON.stringify(rows.filter((r) => r.text?.split(/[\s·()]+/).some((t) => refs.has(t))).map((r) => r.id));
 }
 
 /** The first reference in the note that names a known transaction. */
@@ -2173,12 +2190,14 @@ export function listCashHistory(
     // A customer's name matches when its reference number is a whole word of the notes.
     where.push(
       `(h.notes LIKE ? COLLATE NOCASE OR h.source LIKE ? COLLATE NOCASE OR h.countedByName LIKE ? COLLATE NOCASE
-        OR EXISTS (SELECT 1 FROM (${CASH_PARTY_SELECT}) p
-                    WHERE p.partyName LIKE ? COLLATE NOCASE
-                      AND instr(' ' || replace(replace(h.notes, '(', ' '), ')', ' ') || ' ', ' ' || p.ref || ' ') > 0))`,
+        OR h.id IN (SELECT value FROM json_each(?)))`,
     );
     const like = `%${query.search}%`;
-    params.push(like, like, like, like);
+    const notes = db.prepare(`SELECT id, notes AS text FROM "CashCount" WHERE notes IS NOT NULL`).all() as Array<{
+      id: string;
+      text: string;
+    }>;
+    params.push(like, like, like, partySearchIds(query.search, notes, db));
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const rows = db
@@ -2290,14 +2309,15 @@ export function listBankHistory(
   if (query.search) {
     where.push(
       `(h.notes LIKE ? COLLATE NOCASE OR h.source LIKE ? COLLATE NOCASE OR h.account LIKE ? COLLATE NOCASE
-        OR h.reference LIKE ? COLLATE NOCASE OR h.byName LIKE ? COLLATE NOCASE)`,
+        OR h.reference LIKE ? COLLATE NOCASE OR h.byName LIKE ? COLLATE NOCASE
+        OR h.id IN (SELECT value FROM json_each(?)))`,
     );
-    where[where.length - 1] = `(${where[where.length - 1]}
-      OR EXISTS (SELECT 1 FROM (${CASH_PARTY_SELECT}) p
-                  WHERE p.partyName LIKE ? COLLATE NOCASE
-                    AND (p.ref = h.reference OR instr(' ' || COALESCE(h.notes, '') || ' ', ' ' || p.ref || ' ') > 0)))`;
     const like = `%${query.search}%`;
-    params.push(like, like, like, like, like, like);
+    // The reference is the number itself; a refund keeps its invoice number in the notes.
+    const texts = db
+      .prepare(`SELECT h.id, h.reference || ' ' || COALESCE(h.notes, '') AS text FROM (${BANK_HISTORY_SELECT}) h`)
+      .all() as Array<{ id: string; text: string }>;
+    params.push(like, like, like, like, like, partySearchIds(query.search, texts, db));
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const page = db

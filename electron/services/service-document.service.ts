@@ -48,8 +48,10 @@ export function renderServiceDocument({ detail, settings, kind, reprint }: Conte
   const { order, items, payments } = detail;
   const isJobSheet = kind === 'JOB_SHEET';
 
-  const parts = items.filter((i) => i.type === 'PART');
-  const labour = items.filter((i) => i.type !== 'PART');
+  // Cost-only lines (an outside repair, tax paid) are the shop's own spending, not charged to the customer.
+  const charged = items.filter((i) => i.total > 0);
+  const parts = charged.filter((i) => i.type === 'PART');
+  const labour = charged.filter((i) => i.type !== 'PART');
 
   const itemRows = (list: typeof items) =>
     list

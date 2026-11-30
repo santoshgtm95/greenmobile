@@ -25,7 +25,7 @@ import {
 } from '../electron/services/expense.service';
 import { createProduct } from '../electron/services/product.service';
 import { cancelSale, createSale, refundSale } from '../electron/services/sale.service';
-import { addServiceItem, addServicePayment, createServiceOrder } from '../electron/services/service.service';
+import { addServiceItem, addServicePayment, createServiceOrder, removeServiceItem } from '../electron/services/service.service';
 import { businessDay } from '../shared/datetime';
 import { zCreateExpense, zSalePayment, type FirstRunSetupInput } from '../shared/validation';
 
@@ -301,5 +301,50 @@ describe('service payments', () => {
     );
     expect(cash()).toBe(startCash + 50_000);
     expect(listCashHistory({ page: 0, pageSize: 1 }, ctx.db).rows[0].source).toBe('Service payment');
+  });
+
+  it('pays an outside cost from cash or an account, and puts it back when the line is removed', () => {
+    // Full 90,000 deposit in cash; the outside repair costs 78,240, paid by bank.
+    const detail = createServiceOrder(
+      {
+        customerId: undefined,
+        customerName: 'Walk-in',
+        customerPhone: undefined,
+        deviceBrand: 'Apple',
+        deviceModel: 'iPhone 12',
+        imei: undefined,
+        serialNumber: undefined,
+        problemDescription: 'Board',
+        initialCondition: undefined,
+        estimatedCost: 90_000,
+        expectedDate: undefined,
+        notes: undefined,
+        depositAmount: 90_000,
+        depositMethod: 'CASH',
+        depositShopAccountId: undefined,
+      },
+      actor,
+      ctx.db,
+    );
+    const line = (payCost: boolean, costShopAccountId?: string) =>
+      addServiceItem(
+        { serviceOrderId: detail.order.id, productId: undefined, description: 'Board repair', quantity: 1, unitCost: 78_240, sellingPrice: 0, type: 'TAX', payCost, costShopAccountId },
+        actor,
+        ctx.db,
+      );
+    const startCash = cash();
+    const { order, items } = line(true, shopAccount);
+    expect(bank()).toBe(-78_240);
+    // A cost line charges the customer nothing; the 90,000 estimate is still what they pay.
+    expect([order.partsCost, order.finalCost, order.balance]).toEqual([78_240, 0, 0]);
+
+    const { order: after } = removeServiceItem(items[0].id, actor, ctx.db);
+    expect(bank()).toBe(0);
+    expect(after.partsCost).toBe(0);
+
+    line(true); // from cash
+    expect(cash()).toBe(startCash - 78_240);
+    line(false); // recorded, not paid
+    expect(cash()).toBe(startCash - 78_240);
   });
 });

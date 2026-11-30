@@ -36,6 +36,7 @@ const PURGE: Record<DataModule, readonly string[]> = {
     `UPDATE "Expense" SET moneyLinked = 0`,
     `UPDATE "Payment" SET moneyLinked = 0`,
     `UPDATE "ServicePayment" SET moneyLinked = 0`,
+    `UPDATE "ServiceItem" SET costMoneyLinked = 0`,
   ],
   PRODUCTS: [
     // Lines and supplier payments go with their invoice; suppliers stay.

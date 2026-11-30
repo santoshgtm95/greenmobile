@@ -68,12 +68,17 @@ export default function ServiceDetailDialog({
   const [partPickerOpen, setPartPickerOpen] = useState(false);
   const [delivering, setDelivering] = useState(false);
 
-  const [newItem, setNewItem] = useState({
+  const emptyItem = {
     description: '',
     quantity: 1,
     sellingPrice: 0,
     type: 'LABOR' as ServiceItemType,
-  });
+    // What the shop pays for it (an outside repair, a part bought in), and where that money comes from.
+    unitCost: 0,
+    costFrom: 'NONE' as 'NONE' | 'CASH' | 'BANK',
+    costShopAccountId: '',
+  };
+  const [newItem, setNewItem] = useState(emptyItem);
   const [payment, setPayment] = useState({
     amount: 0,
     paymentMethod: 'CASH' as PaymentMethod,
@@ -131,18 +136,29 @@ export default function ServiceDetailDialog({
   });
 
   const addItem = useMutation({
-    mutationFn: (input: { productId?: string; description: string; quantity: number; sellingPrice: number; type: ServiceItemType }) =>
+    mutationFn: (input: {
+      productId?: string;
+      description: string;
+      quantity: number;
+      sellingPrice: number;
+      type: ServiceItemType;
+      unitCost?: number;
+      costFrom?: 'NONE' | 'CASH' | 'BANK';
+      costShopAccountId?: string;
+    }) =>
       api.services.addItem({
         serviceOrderId,
         productId: input.productId,
         description: input.description,
         quantity: input.quantity,
-        unitCost: 0,
+        unitCost: input.unitCost ?? 0,
         sellingPrice: input.sellingPrice,
         type: input.type,
+        payCost: input.costFrom === 'CASH' || input.costFrom === 'BANK',
+        costShopAccountId: input.costFrom === 'BANK' ? input.costShopAccountId : undefined,
       }),
     onSuccess: () => {
-      setNewItem({ description: '', quantity: 1, sellingPrice: 0, type: 'LABOR' });
+      setNewItem(emptyItem);
       succeed('Line added.');
     },
     onError: fail('Unable to add that line.'),
@@ -305,8 +321,8 @@ export default function ServiceDetailDialog({
                   <TableCell>Item</TableCell>
                   <TableCell>Type</TableCell>
                   <TableCell align="right">Qty</TableCell>
-                  <TableCell align="right">Price</TableCell>
-                  <TableCell align="right">Total</TableCell>
+                  <TableCell align="right">Our cost</TableCell>
+                  <TableCell align="right">Charge</TableCell>
                   <TableCell align="right" />
                 </TableRow>
               </TableHead>
@@ -314,7 +330,7 @@ export default function ServiceDetailDialog({
                 {detail.items.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={6} align="center" sx={{ py: 2, color: 'text.secondary' }}>
-                      Nothing charged yet.
+                      No parts or costs yet.
                     </TableCell>
                   </TableRow>
                 )}
@@ -333,10 +349,10 @@ export default function ServiceDetailDialog({
                     </TableCell>
                     <TableCell align="right">{item.quantity}</TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {money(item.sellingPrice)}
+                      {item.unitCost > 0 ? money(item.unitCost * item.quantity) : '—'}
                     </TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                      {money(item.total)}
+                      {item.total > 0 ? money(item.total) : '—'}
                     </TableCell>
                     <TableCell align="right">
                       {editable && edit && (
@@ -380,6 +396,8 @@ export default function ServiceDetailDialog({
                     sx={{ minWidth: 120 }}
                   >
                     <MenuItem value="LABOR">Labour</MenuItem>
+                    <MenuItem value="PART">Part (bought in)</MenuItem>
+                    <MenuItem value="TAX">Tax payment</MenuItem>
                     <MenuItem value="OTHER">Other</MenuItem>
                   </TextField>
                   <TextField
@@ -392,10 +410,24 @@ export default function ServiceDetailDialog({
                     sx={{ maxWidth: 90 }}
                   />
                   <MoneyField
-                    label="Charge"
-                    value={newItem.sellingPrice}
-                    onChange={(v) => setNewItem((f) => ({ ...f, sellingPrice: v }))}
+                    label="Our cost (each)"
+                    value={newItem.unitCost}
+                    onChange={(v) => setNewItem((f) => ({ ...f, unitCost: v }))}
                   />
+                  <TextField
+                    select
+                    label="Cost paid from"
+                    value={newItem.costFrom}
+                    disabled={newItem.unitCost <= 0}
+                    onChange={(e) =>
+                      setNewItem((f) => ({ ...f, costFrom: e.target.value as typeof f.costFrom }))
+                    }
+                    sx={{ minWidth: 160 }}
+                  >
+                    <MenuItem value="NONE">Not paid now</MenuItem>
+                    <MenuItem value="CASH">Cash in hand</MenuItem>
+                    <MenuItem value="BANK">Bank account</MenuItem>
+                  </TextField>
                   <Button
                     variant="contained"
                     startIcon={<AddIcon />}
@@ -405,16 +437,35 @@ export default function ServiceDetailDialog({
                         quantity: newItem.quantity,
                         sellingPrice: newItem.sellingPrice,
                         type: newItem.type,
+                        unitCost: newItem.unitCost,
+                        costFrom: newItem.unitCost > 0 ? newItem.costFrom : 'NONE',
+                        costShopAccountId: newItem.costShopAccountId,
                       })
                     }
                     disabled={
-                      addItem.isPending || !newItem.description.trim() || newItem.sellingPrice <= 0
+                      addItem.isPending ||
+                      !newItem.description.trim() ||
+                      newItem.unitCost <= 0 ||
+                      (newItem.unitCost > 0 && newItem.costFrom === 'BANK' && !newItem.costShopAccountId)
                     }
                     sx={{ mt: 0.25 }}
                   >
                     Add
                   </Button>
                 </Stack>
+                {newItem.unitCost > 0 && newItem.costFrom === 'BANK' && (
+                  <ShopAccountSelect
+                    label="Cost paid from"
+                    value={newItem.costShopAccountId}
+                    onChange={(costShopAccountId) => setNewItem((f) => ({ ...f, costShopAccountId }))}
+                    sx={{ mt: 1.5, maxWidth: 420 }}
+                  />
+                )}
+                {newItem.unitCost > 0 && newItem.costFrom === 'CASH' && (
+                  <Box sx={{ mt: 1.5, maxWidth: 420 }}>
+                    <CashInHandBox />
+                  </Box>
+                )}
               </Paper>
             )}
 
@@ -496,11 +547,13 @@ export default function ServiceDetailDialog({
               <Box sx={{ flex: 1 }}>
                 <Stack spacing={0.5}>
                   <Row label="Estimate given" value={money(order.estimatedCost)} />
-                  <Row label="Parts cost" value={money(order.partsCost)} />
+                  <Row label="Our costs" value={money(order.partsCost)} />
+                  {/* Until something is charged, the estimate is what the customer will pay. */}
+                  <Row label="Profit" value={money((order.finalCost || order.estimatedCost) - order.partsCost)} />
                   <Divider sx={{ my: 0.5 }} />
                   <Row label="Total charge" value={money(order.finalCost)} bold />
                   <Row label="Paid" value={money(order.amountPaid)} />
-                  {detail.items.length === 0 && order.estimatedCost > order.amountPaid ? (
+                  {order.finalCost === 0 && order.estimatedCost > order.amountPaid ? (
                     // No lines yet: the estimate is what will be charged on delivery.
                     <Row
                       label="Owing on the estimate"

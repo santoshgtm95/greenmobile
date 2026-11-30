@@ -40,8 +40,9 @@ export default function ServiceDeliverDialog({
   onDelivered: () => void;
 }) {
   const money = useMoneyFormatter();
-  const { order, items } = detail;
-  const unpriced = items.length === 0;
+  const { order } = detail;
+  // Cost-only lines charge nothing, so the estimate is still what the customer pays.
+  const unpriced = order.finalCost === 0;
 
   const [charge, setCharge] = useState(unpriced ? order.estimatedCost : order.finalCost);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
