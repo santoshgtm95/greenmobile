@@ -925,6 +925,14 @@ describe('balances', () => {
 
     const outOnly = listBankHistory({ page: 0, pageSize: 50, direction: 'OUT' }, ctx.db);
     expect(outOnly.rows).toHaveLength(1);
+
+    // The customer behind each movement, and search by their name.
+    expect(history.rows.map((r) => [r.partyRole, r.partyName])).toEqual([
+      ['Sent to', 'A supplier'],
+      ['Received from', 'A customer'],
+      ['Received from', 'A customer'],
+    ]);
+    expect(listBankHistory({ page: 0, pageSize: 50, search: 'a supplier' }, ctx.db).total).toBe(1);
   });
 
   it('shows the period figures for the range but the balance for all time', () => {
@@ -1112,6 +1120,31 @@ describe('cash in hand history', () => {
     expect(rows[3].notes).toBe('Morning till');
     expect(rows[0].notes).toContain('Wrong account');
     expect(rows[0].countedByName).toBe('Owner');
+  });
+
+  it('names the customer and account behind each cash in and out', () => {
+    emptyTill();
+    saveCashCount({ amount: 1_000_000, notes: 'Morning till' }, actor, ctx.db);
+    const cashIn = transfer(300_000, { toName: 'Ko Aung' });
+    receive(100_000, { fromName: 'Ma Hla' });
+    deleteBankTransaction(cashIn.id, 'Wrong account', actor, ctx.db);
+
+    const parties = listCashHistory({ page: 0, pageSize: 50 }, ctx.db).rows.map((r) => [
+      r.partyRole,
+      r.partyName,
+      r.partyAccount,
+    ]);
+    expect(parties).toEqual([
+      ['Sent to', 'Ko Aung', '09-333-4444'],
+      ['Received from', 'Ma Hla', '09-111-2222'],
+      ['Sent to', 'Ko Aung', '09-333-4444'],
+      [null, null, null],
+    ]);
+
+    const search = (s: string) =>
+      listCashHistory({ page: 0, pageSize: 50, search: s }, ctx.db).rows.map((r) => r.source);
+    expect(search('ma hla')).toEqual(['Cash Out']);
+    expect(search('Ko Aung')).toEqual(['Reversal', 'Cash In']);
   });
 
   it('filters by source, in/out, day and search, keeping each balance as it really was', () => {

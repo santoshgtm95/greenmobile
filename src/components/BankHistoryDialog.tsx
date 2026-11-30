@@ -29,6 +29,7 @@ import { PosApiError } from '@shared/errors';
 import { formatInstant } from '@shared/datetime';
 import { MovementDialog } from './MovementParts';
 import { historyTableSx } from './historyTableSx';
+import { PartyCell } from './CashHistoryDialog';
 
 type Direction = '' | 'IN' | 'OUT';
 
@@ -91,7 +92,7 @@ export default function BankHistoryDialog({ onClose }: { onClose: () => void }) 
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: 'center' }}>
             <TextField
               size="small"
-              placeholder="Search notes, account, reference or person"
+              placeholder="Search customer, notes, account, reference or person"
               value={search}
               onChange={(e) => set(setSearch)(e.target.value)}
               slotProps={{
@@ -176,6 +177,7 @@ export default function BankHistoryDialog({ onClose }: { onClose: () => void }) 
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>Date and time</TableCell>
                     <TableCell>Source</TableCell>
                     <TableCell>Account</TableCell>
+                    <TableCell>Customer</TableCell>
                     <TableCell>Reference</TableCell>
                     <TableCell>Notes</TableCell>
                     <TableCell align="right">In</TableCell>
@@ -187,14 +189,14 @@ export default function BankHistoryDialog({ onClose }: { onClose: () => void }) 
                 <TableBody>
                   {history.isLoading && (
                     <TableRow>
-                      <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                      <TableCell colSpan={10} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                         Loading…
                       </TableCell>
                     </TableRow>
                   )}
                   {!history.isLoading && rows.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={9} align="center" sx={{ py: 5, color: 'text.secondary' }}>
+                      <TableCell colSpan={10} align="center" sx={{ py: 5, color: 'text.secondary' }}>
                         {filtered
                           ? 'Nothing matches these filters.'
                           : 'No money has moved through the banks yet.'}
@@ -215,6 +217,7 @@ export default function BankHistoryDialog({ onClose }: { onClose: () => void }) 
                           />
                         </TableCell>
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>{row.account}</TableCell>
+                        <PartyCell row={row} />
                         <TableCell sx={{ fontFamily: 'monospace', whiteSpace: 'nowrap', color: 'text.secondary' }}>
                           {row.reference || '—'}
                         </TableCell>

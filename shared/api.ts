@@ -610,6 +610,10 @@ export interface CashHistoryEntry {
   /** Cash in hand after this entry. */
   balance: number;
   countedByName: string | null;
+  /** "Sent to", "Received from", "Customer", "Recipient", "Repaid by"; null when no customer is behind it. */
+  partyRole: string | null;
+  partyName: string | null;
+  partyAccount: string | null;
 }
 
 /** One sale or refund in the Banking screen's Sales history. */
@@ -653,6 +657,10 @@ export interface BankHistoryEntry {
   /** All banks together after this entry. */
   balance: number;
   byName: string | null;
+  /** The customer or recipient, as in CashHistoryEntry. */
+  partyRole: string | null;
+  partyName: string | null;
+  partyAccount: string | null;
 }
 
 export interface FeeHistoryEntry {

@@ -1893,6 +1893,69 @@ export interface CashHistoryRow {
   /** Cash in hand after this entry. */
   balance: number;
   countedByName: string | null;
+  /** Who the cash came from or went to, found by the reference in the notes. */
+  partyRole: string | null;
+  partyName: string | null;
+  partyAccount: string | null;
+}
+
+type CashParty = Pick<CashHistoryRow, 'partyRole' | 'partyName' | 'partyAccount'>;
+
+/**
+ * The customer or recipient behind each reference number in these notes.
+ * Cash entries keep only a note like "Receive (Cash Out) · BT-0001", so the
+ * number is the link back to the transaction, advance or repayment.
+ */
+const CASH_PARTY_SELECT = `
+  SELECT t.transactionNumber AS ref,
+         CASE WHEN t.advanceRole IS NOT NULL THEN 'Customer'
+              WHEN t.type = 'RECEIVE' THEN 'Received from' ELSE 'Sent to' END AS partyRole,
+         CASE WHEN t.advanceRole = 'WITHDRAWAL' THEN d.fromName
+              WHEN t.type = 'RECEIVE' THEN t.fromName ELSE t.toName END AS partyName,
+         CASE WHEN t.type = 'RECEIVE' THEN COALESCE(fb.name || ' · ', '') || t.fromAccountNumber
+              ELSE COALESCE(tb.name || ' · ', '') || t.toAccountNumber END AS partyAccount
+    FROM "BankTransaction" t
+    LEFT JOIN "BankTransaction" d ON d.id = t.advanceDepositId
+    LEFT JOIN "BankAccount" fb ON fb.id = t.fromAccountId
+    LEFT JOIN "BankAccount" tb ON tb.id = t.toAccountId
+  UNION ALL
+  SELECT advanceNumber, 'Recipient',
+         recipientName || COALESCE(' (' || recipientPhone || ')', ''),
+         COALESCE(toBankName || ' · ', '') || toAccountNumber
+    FROM "ShopAdvance"
+  UNION ALL
+  SELECT s.settlementNumber, 'Repaid by',
+         a.recipientName || COALESCE(' (' || a.recipientPhone || ')', ''),
+         COALESCE(s.fromBankName || ' · ', '') || s.fromAccountNumber
+    FROM "ShopAdvanceSettlement" s JOIN "ShopAdvance" a ON a.id = s.shopAdvanceId
+  UNION ALL
+  -- Sales, their refunds and reversals all carry the invoice number.
+  SELECT invoiceNumber, 'Customer', customerName || COALESCE(' (' || customerPhone || ')', ''), NULL
+    FROM "Sale"
+`;
+
+function cashParties(notes: Array<string | null>, db: Db): Map<string, CashParty> {
+  const tokens = [...new Set(notes.flatMap((n) => (n ? n.split(/[\s·()]+/).filter(Boolean) : [])))];
+  const found = new Map<string, CashParty>();
+  if (tokens.length === 0) return found;
+  const rows = db
+    .prepare(`SELECT * FROM (${CASH_PARTY_SELECT}) p WHERE p.ref IN (${tokens.map(() => '?').join(',')})`)
+    .all(...tokens) as Array<CashParty & { ref: string }>;
+  for (const { ref, ...party } of rows) {
+    // "-" or a bare bank name means no account was given (cash).
+    const account = party.partyAccount?.replace(/ · $/, '').trim();
+    found.set(ref, { ...party, partyAccount: account && account !== '-' && !account.endsWith('· -') ? account : null });
+  }
+  return found;
+}
+
+/** The first reference in the note that names a known transaction. */
+function cashPartyOf(notes: string | null, parties: Map<string, CashParty>): CashParty {
+  for (const token of notes?.split(/[\s·()]+/) ?? []) {
+    const party = parties.get(token);
+    if (party) return party;
+  }
+  return { partyRole: null, partyName: null, partyAccount: null };
 }
 
 /**
@@ -2107,11 +2170,15 @@ export function listCashHistory(
     params.push(query.to);
   }
   if (query.search) {
+    // A customer's name matches when its reference number is a whole word of the notes.
     where.push(
-      '(h.notes LIKE ? COLLATE NOCASE OR h.source LIKE ? COLLATE NOCASE OR h.countedByName LIKE ? COLLATE NOCASE)',
+      `(h.notes LIKE ? COLLATE NOCASE OR h.source LIKE ? COLLATE NOCASE OR h.countedByName LIKE ? COLLATE NOCASE
+        OR EXISTS (SELECT 1 FROM (${CASH_PARTY_SELECT}) p
+                    WHERE p.partyName LIKE ? COLLATE NOCASE
+                      AND instr(' ' || replace(replace(h.notes, '(', ' '), ')', ' ') || ' ', ' ' || p.ref || ' ') > 0))`,
     );
     const like = `%${query.search}%`;
-    params.push(like, like, like);
+    params.push(like, like, like, like);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const rows = db
@@ -2120,8 +2187,9 @@ export function listCashHistory(
         ORDER BY h.countedAt DESC, h.createdAt DESC, h.rid DESC LIMIT ? OFFSET ?`,
     )
     .all(...params, query.pageSize, query.page * query.pageSize) as Array<
-    CashHistoryRow & { countedDay: string; createdAt: string; rid: number }
+    Omit<CashHistoryRow, keyof CashParty> & { countedDay: string; createdAt: string; rid: number }
   >;
+  const parties = cashParties(rows.map((r) => r.notes), db);
   const total = (
     db.prepare(`SELECT COUNT(*) AS n FROM (${CASH_HISTORY_SELECT}) h ${whereSql}`).get(...params) as {
       n: number;
@@ -2133,7 +2201,10 @@ export function listCashHistory(
       .all() as Array<{ s: string }>
   ).map((r) => r.s);
   return {
-    rows: rows.map(({ countedDay: _day, createdAt: _created, rid: _rid, ...row }) => row),
+    rows: rows.map(({ countedDay: _day, createdAt: _created, rid: _rid, ...row }) => ({
+      ...row,
+      ...cashPartyOf(row.notes, parties),
+    })),
     total,
     sources,
   };
@@ -2221,13 +2292,23 @@ export function listBankHistory(
       `(h.notes LIKE ? COLLATE NOCASE OR h.source LIKE ? COLLATE NOCASE OR h.account LIKE ? COLLATE NOCASE
         OR h.reference LIKE ? COLLATE NOCASE OR h.byName LIKE ? COLLATE NOCASE)`,
     );
+    where[where.length - 1] = `(${where[where.length - 1]}
+      OR EXISTS (SELECT 1 FROM (${CASH_PARTY_SELECT}) p
+                  WHERE p.partyName LIKE ? COLLATE NOCASE
+                    AND (p.ref = h.reference OR instr(' ' || COALESCE(h.notes, '') || ' ', ' ' || p.ref || ' ') > 0)))`;
     const like = `%${query.search}%`;
-    params.push(like, like, like, like, like);
+    params.push(like, like, like, like, like, like);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const rows = db
+  const page = db
     .prepare(`SELECT h.* FROM (${BANK_HISTORY_SELECT}) h ${whereSql} ORDER BY h.seq DESC LIMIT ? OFFSET ?`)
-    .all(...params, query.pageSize, query.page * query.pageSize) as Array<BankHistoryEntry & { seq: number; day: string }>;
+    .all(...params, query.pageSize, query.page * query.pageSize) as Array<
+    Omit<BankHistoryEntry, keyof CashParty> & { seq: number; day: string }
+  >;
+  // The reference is the number itself; a refund keeps its invoice number in the notes.
+  const refs = page.map((r) => `${r.reference} ${r.notes ?? ''}`);
+  const parties = cashParties(refs, db);
+  const rows = page.map((r, i) => ({ ...r, ...cashPartyOf(refs[i], parties) }));
   const total = (
     db.prepare(`SELECT COUNT(*) AS n FROM (${BANK_HISTORY_SELECT}) h ${whereSql}`).get(...params) as { n: number }
   ).n;

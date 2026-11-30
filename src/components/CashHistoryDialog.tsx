@@ -27,10 +27,38 @@ import { useMoneyFormatter } from '../hooks/useSettings';
 import { useDebounced } from '../hooks/useDebounced';
 import { PosApiError } from '@shared/errors';
 import { formatInstant } from '@shared/datetime';
+import type { CashHistoryEntry } from '@shared/api';
 import { MovementDialog } from './MovementParts';
 import { historyTableSx } from './historyTableSx';
 
 type Direction = '' | 'IN' | 'OUT';
+
+/** "Sent to / Ko Aung / KBZ · 09-333-4444": who the money came from or went to. Also used by Bank history. */
+export function PartyCell({ row }: { row: Pick<CashHistoryEntry, 'partyRole' | 'partyName' | 'partyAccount'> }) {
+  return (
+    <TableCell sx={{ minWidth: 160 }}>
+      {row.partyName ? (
+        <>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            {row.partyRole}
+          </Typography>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {row.partyName}
+          </Typography>
+          {row.partyAccount && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+              {row.partyAccount}
+            </Typography>
+          )}
+        </>
+      ) : (
+        <Typography variant="body2" color="text.disabled">
+          —
+        </Typography>
+      )}
+    </TableCell>
+  );
+}
 
 /**
  * Every change to cash in hand, newest first: what came in or went out, where
@@ -92,7 +120,7 @@ export default function CashHistoryDialog({ onClose }: { onClose: () => void }) 
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: 'center' }}>
             <TextField
               size="small"
-              placeholder="Search notes, source or person"
+              placeholder="Search customer, notes, source or person"
               value={search}
               onChange={(e) => set(setSearch)(e.target.value)}
               slotProps={{
@@ -176,6 +204,7 @@ export default function CashHistoryDialog({ onClose }: { onClose: () => void }) 
                   <TableRow>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>Date and time</TableCell>
                     <TableCell>Source</TableCell>
+                    <TableCell>Customer</TableCell>
                     <TableCell>Notes</TableCell>
                     <TableCell align="right">In</TableCell>
                     <TableCell align="right">Out</TableCell>
@@ -186,14 +215,14 @@ export default function CashHistoryDialog({ onClose }: { onClose: () => void }) 
                 <TableBody>
                   {history.isLoading && (
                     <TableRow>
-                      <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                      <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                         Loading…
                       </TableCell>
                     </TableRow>
                   )}
                   {!history.isLoading && rows.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={7} align="center" sx={{ py: 5, color: 'text.secondary' }}>
+                      <TableCell colSpan={8} align="center" sx={{ py: 5, color: 'text.secondary' }}>
                         {filtered
                           ? 'Nothing matches these filters.'
                           : 'Cash in hand has not been counted or changed yet.'}
@@ -213,6 +242,7 @@ export default function CashHistoryDialog({ onClose }: { onClose: () => void }) 
                             label={row.source}
                           />
                         </TableCell>
+                        <PartyCell row={row} />
                         <TableCell sx={{ color: row.notes ? 'text.primary' : 'text.disabled' }}>
                           {row.notes ?? '—'}
                         </TableCell>

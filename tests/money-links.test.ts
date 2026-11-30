@@ -11,6 +11,7 @@ import {
   cashInHand,
   getShopBankAccount,
   getShopBankAccountHistory,
+  listBankHistory,
   listCashHistory,
   saveBankAccount,
   saveCashCount,
@@ -228,6 +229,32 @@ describe('POS sales', () => {
       ctx.db,
     );
     expect(bank()).toBe(0);
+
+    // The refund entry names the sale's customer, found by the invoice number in its notes.
+    const bankRows = listBankHistory({ page: 0, pageSize: 10 }, ctx.db).rows;
+    expect(bankRows.slice(0, 2).map((r) => [r.source, r.partyName])).toEqual([
+      ['Refund', 'Walk-in Customer'],
+      ['Sale', 'Walk-in Customer'],
+    ]);
+    expect(listBankHistory({ page: 0, pageSize: 10, search: 'walk-in' }, ctx.db).total).toBe(2);
+  });
+
+  it('names the customer on sale cash entries', () => {
+    const p = product(10);
+    createSale(
+      {
+        customerId: undefined,
+        items: [{ productId: p.id, quantity: 1, productSerialId: undefined }],
+        discountAmount: 0,
+        payments: [{ amount: 10_000, paymentMethod: 'CASH', referenceNumber: undefined, notes: undefined }],
+        notes: undefined,
+      },
+      actor,
+      ctx.db,
+    );
+    const [row] = listCashHistory({ page: 0, pageSize: 1 }, ctx.db).rows;
+    expect([row.source, row.partyRole, row.partyName]).toEqual(['Sale', 'Customer', 'Walk-in Customer']);
+    expect(listCashHistory({ page: 0, pageSize: 10, search: 'walk-in' }, ctx.db).total).toBe(1);
   });
 
   it('refuses a non-cash payment without an account', () => {
