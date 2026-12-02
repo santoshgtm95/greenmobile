@@ -15,6 +15,8 @@ import {
   zSaveLookup,
   zLookupQuery,
   zDayRange,
+  zNoPayload,
+  zSaveRecurringBill,
 } from '../../shared/validation';
 import {
   listExpenses,
@@ -25,6 +27,8 @@ import {
   expenseSummary,
   listExpenseCategories,
   saveExpenseCategory,
+  listRecurringBills,
+  saveRecurringBill,
 } from '../services/expense.service';
 import { requirePermission, requireUser } from '../session';
 
@@ -62,6 +66,20 @@ export function registerExpensesIpc(): void {
 
   handle(CHANNELS.expenses.summary, { access: 'permission', permission: 'expenses.view' }, zDayRange, (range) =>
     expenseSummary(range),
+  );
+
+  handle(CHANNELS.expenses.bills, { access: 'permission', permission: 'expenses.view' }, zNoPayload, () =>
+    listRecurringBills(),
+  );
+
+  handle(
+    CHANNELS.expenses.saveBill,
+    { access: 'permission', permission: 'expenses.manage' },
+    zSaveRecurringBill,
+    (input) => {
+      if (input.id) requirePermission('expenses.edit');
+      return saveRecurringBill(input, requireUser());
+    },
   );
 
   handle(

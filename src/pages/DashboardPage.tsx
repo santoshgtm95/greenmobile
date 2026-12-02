@@ -67,6 +67,7 @@ import {
   compactMinor,
 } from "../components/charts/chartTheme";
 import { PosApiError } from "@shared/errors";
+import { billStateLabel } from "../components/RegularBillsPanel";
 import {
   PAYMENT_METHOD_LABELS,
   SERVICE_STATUS_LABELS,
@@ -169,6 +170,12 @@ export default function DashboardPage() {
   const money = useMoneyFormatter();
   const navigate = useNavigate();
   const { user, can } = useAuth();
+  const bills = useQuery({
+    queryKey: ["expenses", "bills"],
+    queryFn: () => api.expenses.bills(),
+    enabled: can("expenses.view"),
+  });
+  const dueBills = (bills.data ?? []).filter((b) => b.isActive && (b.state === "OVERDUE" || b.state === "DUE_SOON"));
 
   const [preset, setPreset] = useState<DatePreset>("TODAY");
   const [customFrom, setCustomFrom] = useState("");
@@ -334,6 +341,19 @@ export default function DashboardPage() {
       {board.isError && (
         <Alert severity="error">
           {board.error instanceof PosApiError ? board.error.message : "Unable to load the dashboard."}
+        </Alert>
+      )}
+
+      {dueBills.length > 0 && (
+        <Alert
+          severity={dueBills.some((b) => b.state === "OVERDUE") ? "error" : "warning"}
+          action={
+            <Button color="inherit" size="small" onClick={() => navigate("/expenses")}>
+              Pay
+            </Button>
+          }
+        >
+          Bills to pay: {dueBills.map((b) => `${b.name} (${billStateLabel(b).toLowerCase()})`).join(", ")}
         </Alert>
       )}
 

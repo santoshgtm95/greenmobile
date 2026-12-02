@@ -21,7 +21,9 @@ import type {
   UpdateExpenseInput,
   ExpenseListQuery,
   SaveLookupInput,
+  SaveRecurringBillInput,
 } from '../../shared/validation';
+import type { RecurringBill } from '../../shared/api';
 
 export interface ExpenseRow {
   id: string;
@@ -132,8 +134,9 @@ export function createExpense(
     db.prepare(
       `INSERT INTO "Expense" (id, expenseNumber, categoryId, expenseDate, expenseDay, description,
          amount, paymentMethod, shopAccountId, moneyLinked, referenceNumber, notes, isDeleted,
-         createdBy, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?)`,
+         createdBy, createdAt, updatedAt, recurringBillId)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?,
+               (SELECT id FROM "RecurringBill" WHERE id = ?))`,
     ).run(
       id,
       number,
@@ -149,6 +152,7 @@ export function createExpense(
       actor.id,
       now,
       now,
+      input.recurringBillId ?? null,
     );
 
     recordAudit(
@@ -370,6 +374,85 @@ export function expenseSummary(
     .all(range.from, range.to) as ExpenseSummary['byPaymentMethod'];
 
   return { total: totals.total, count: totals.count, byCategory, byDay, byPaymentMethod };
+}
+
+// -----------------------------------------------------------------------------
+// Regular bills
+// -----------------------------------------------------------------------------
+
+const STATE_ORDER: Record<RecurringBill['state'], number> = { OVERDUE: 0, DUE_SOON: 1, UPCOMING: 2, PAID: 3 };
+
+/** Regular bills with this month's state: overdue first, then due soon, upcoming, paid. */
+export function listRecurringBills(today: string = businessDay(), db: Db = getDatabase()): RecurringBill[] {
+  const month = today.slice(0, 7);
+  const [y, m] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const rows = db
+    .prepare(
+      `SELECT b.id, b.name, b.categoryId, c.name AS categoryName, b.amount, b.dueDay, b.isActive,
+              (SELECT MAX(e.expenseDay) FROM "Expense" e
+                WHERE e.recurringBillId = b.id AND e.isDeleted = 0) AS lastPaidDay
+         FROM "RecurringBill" b JOIN "ExpenseCategory" c ON c.id = b.categoryId`,
+    )
+    .all() as Array<Omit<RecurringBill, 'dueDate' | 'state' | 'daysUntilDue'>>;
+
+  return rows
+    .map((b) => {
+      const dueDate = `${month}-${String(Math.min(b.dueDay, lastDay)).padStart(2, '0')}`;
+      const daysUntilDue = Math.round((Date.parse(dueDate) - Date.parse(today)) / 86_400_000);
+      const state: RecurringBill['state'] =
+        b.lastPaidDay && b.lastPaidDay >= `${month}-01`
+          ? 'PAID'
+          : !b.isActive
+            ? 'UPCOMING'
+            : daysUntilDue < 0
+              ? 'OVERDUE'
+              : daysUntilDue <= 3
+                ? 'DUE_SOON'
+                : 'UPCOMING';
+      return { ...b, dueDate, daysUntilDue, state };
+    })
+    .sort((a, b) => b.isActive - a.isActive || STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.dueDay - b.dueDay);
+}
+
+export function saveRecurringBill(
+  input: SaveRecurringBillInput,
+  actor: SessionUser,
+  db: Db = getDatabase(),
+): RecurringBill {
+  return transaction(() => {
+    if (!db.prepare(`SELECT 1 FROM "ExpenseCategory" WHERE id = ?`).get(input.categoryId)) {
+      throw errors.notFound('expense category');
+    }
+    const now = nowInstant();
+    const id = input.id ?? newId();
+    if (input.id) {
+      const changed = db
+        .prepare(
+          `UPDATE "RecurringBill" SET name = ?, categoryId = ?, amount = ?, dueDay = ?, isActive = ?, updatedAt = ?
+            WHERE id = ?`,
+        )
+        .run(input.name, input.categoryId, input.amount, input.dueDay, input.isActive ? 1 : 0, now, id).changes;
+      if (!changed) throw errors.notFound('bill');
+    } else {
+      db.prepare(
+        `INSERT INTO "RecurringBill" (id, name, categoryId, amount, dueDay, isActive, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, input.name, input.categoryId, input.amount, input.dueDay, input.isActive ? 1 : 0, now, now);
+    }
+    recordAudit(
+      {
+        userId: actor.id,
+        action: input.id ? 'UPDATE' : 'CREATE',
+        entityName: 'RecurringBill',
+        entityId: id,
+        summary: `Saved regular bill "${input.name}"`,
+        newValues: input,
+      },
+      db,
+    );
+    return listRecurringBills(businessDay(), db).find((b) => b.id === id)!;
+  }, db);
 }
 
 // -----------------------------------------------------------------------------

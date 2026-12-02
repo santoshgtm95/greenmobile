@@ -21,6 +21,8 @@ import {
   createExpense,
   deleteExpense,
   listExpenseCategories,
+  listRecurringBills,
+  saveRecurringBill,
   updateExpense,
 } from '../electron/services/expense.service';
 import { applyStockCount, createProduct, stockCountSheet } from '../electron/services/product.service';
@@ -399,6 +401,27 @@ describe('service payments', () => {
     expect([summary.revenue, summary.delivered, summary.outstanding]).toEqual([5_000, 0, 0]);
     const [row] = serviceReport({ from: '2000-01-01', to: '2999-12-31' }, ctx.db);
     expect([row.grossProfit, row.balance]).toEqual([5_000, 0]);
+  });
+
+  it('tracks a regular bill as overdue, due soon or paid for the month', () => {
+    const bill = saveRecurringBill({ name: 'Shop rent', categoryId: rent, amount: 300_000, dueDay: 31, isActive: true }, actor, ctx.db);
+    // A short month falls due on its last day.
+    expect(listRecurringBills('2027-02-26', ctx.db)[0]).toMatchObject({ dueDate: '2027-02-28', state: 'DUE_SOON', daysUntilDue: 2 });
+    expect(listRecurringBills('2027-03-01', ctx.db)[0]).toMatchObject({ state: 'UPCOMING' });
+
+    const today = businessDay();
+    const due = listRecurringBills(today, ctx.db)[0];
+    expect(due.state).not.toBe('PAID');
+    const expense = createExpense(
+      { categoryId: rent, expenseDay: today, description: 'Rent', amount: 310_000, paymentMethod: 'CASH', referenceNumber: undefined, notes: undefined, recurringBillId: bill.id },
+      actor,
+      ctx.db,
+    );
+    expect(cash()).toBe(1_000_000 - 310_000);
+    expect(listRecurringBills(today, ctx.db)[0]).toMatchObject({ state: 'PAID', lastPaidDay: today });
+    // Deleting the payment makes the bill due again.
+    deleteExpense(expense.id, 'Wrong amount', actor, ctx.db);
+    expect(listRecurringBills(today, ctx.db)[0].state).not.toBe('PAID');
   });
 
   it('applies a stock count to counted products only, without moving money', () => {

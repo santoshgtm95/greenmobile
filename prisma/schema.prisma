@@ -435,8 +435,26 @@ model ExpenseCategory {
   updatedAt   String
 
   expenses Expense[]
+  bills    RecurringBill[]
 
   @@index([isActive])
+}
+
+/// A bill paid every month (rent, salary, electricity). Paying it records an Expense.
+model RecurringBill {
+  id         String  @id
+  name       String
+  categoryId String
+  /// Minor units. The usual amount; the payment can differ.
+  amount     Int
+  /// Day of the month it falls due (1–31; short months use their last day).
+  dueDay     Int
+  isActive   Boolean @default(true)
+  createdAt  String
+  updatedAt  String
+
+  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  payments Expense[]
 }
 
 model Expense {
@@ -462,14 +480,18 @@ model Expense {
   createdBy       String
   createdAt       String
   updatedAt       String
+  /// The regular bill this payment settles, if any.
+  recurringBillId String?
 
-  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  creator  User            @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  creator       User            @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  recurringBill RecurringBill?  @relation(fields: [recurringBillId], references: [id], onDelete: SetNull)
 
   @@index([expenseDay])
   @@index([expenseDate])
   @@index([categoryId])
   @@index([isDeleted])
+  @@index([recurringBillId])
 }
 
 // -----------------------------------------------------------------------------

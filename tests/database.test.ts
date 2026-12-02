@@ -37,6 +37,7 @@ const EXPECTED_TABLES = [
   'ProductSerial',
   'PurchaseInvoice',
   'PurchaseInvoiceItem',
+  'RecurringBill',
   'Sale',
   'SaleItem',
   'SaleReturn',

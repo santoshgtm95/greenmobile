@@ -18,16 +18,19 @@ import { requiresReference, type PaymentMethod } from '@shared/domain';
 import ShopAccountSelect from './ShopAccountSelect';
 import CashInHandBox from './CashInHandBox';
 import { businessDay } from '@shared/datetime';
-import type { Expense, ExpenseCategory } from '@shared/api';
+import type { Expense, ExpenseCategory, RecurringBill } from '@shared/api';
 
 /** Expense form (spec §19, §73). `expense === null` means "create". */
 export default function ExpenseDialog({
   expense,
+  bill,
   categories,
   onClose,
   onSaved,
 }: {
   expense: Expense | null;
+  /** Paying a regular bill: the form starts from the bill and the expense is linked to it. */
+  bill?: RecurringBill;
   categories: ExpenseCategory[];
   onClose: () => void;
   onSaved: () => void;
@@ -35,10 +38,10 @@ export default function ExpenseDialog({
   const isEdit = expense !== null;
 
   const [form, setForm] = useState({
-    categoryId: expense?.categoryId ?? categories[0]?.id ?? '',
+    categoryId: expense?.categoryId ?? bill?.categoryId ?? categories[0]?.id ?? '',
     expenseDay: expense?.expenseDay ?? businessDay(),
-    description: expense?.description ?? '',
-    amount: expense?.amount ?? 0,
+    description: expense?.description ?? (bill ? `${bill.name} (${bill.dueDate.slice(0, 7)})` : ''),
+    amount: expense?.amount ?? bill?.amount ?? 0,
     paymentMethod: (expense?.paymentMethod as PaymentMethod) ?? 'CASH',
     shopAccountId: expense?.shopAccountId ?? '',
     referenceNumber: expense?.referenceNumber ?? '',
@@ -64,7 +67,7 @@ export default function ExpenseDialog({
       };
       return isEdit
         ? api.expenses.update({ ...payload, id: expense.id })
-        : api.expenses.create(payload);
+        : api.expenses.create({ ...payload, recurringBillId: bill?.id });
     },
     onSuccess: onSaved,
     onError: (err) => {
@@ -92,7 +95,7 @@ export default function ExpenseDialog({
       maxWidth="sm"
       onClose={onClose}
       icon={<ReceiptOutlinedIcon />}
-      title={isEdit ? `Edit ${expense.expenseNumber}` : 'Add expense'}
+      title={isEdit ? `Edit ${expense.expenseNumber}` : bill ? `Pay ${bill.name}` : 'Add expense'}
       subtitle="Money the shop spent: rent, bills, wages and the like"
     >
       <DialogContent dividers>

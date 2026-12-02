@@ -85,6 +85,8 @@ export const CHANNELS = {
     update: 'expenses:update',
     delete: 'expenses:delete',
     summary: 'expenses:summary',
+    bills: 'expenses:bills',
+    saveBill: 'expenses:saveBill',
   },
   expenseCategories: {
     list: 'expenseCategories:list',

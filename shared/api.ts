@@ -37,6 +37,7 @@ import type {
   CancelSaleInput,
   ReceiveSalePaymentInput,
   CreateExpenseInput,
+  SaveRecurringBillInput,
   DayRangeInput,
   DeleteExpenseInput,
   ExpenseListQuery,
@@ -427,6 +428,24 @@ export interface ExpenseCategory {
   isActive: SqliteBool;
   expenseCount: number;
   totalAmount: number;
+}
+
+export interface RecurringBill {
+  id: string;
+  name: string;
+  categoryId: string;
+  categoryName: string;
+  amount: number;
+  dueDay: number;
+  isActive: SqliteBool;
+  /** This month's due date (YYYY-MM-DD); short months use their last day. */
+  dueDate: string;
+  /** Business day of the last payment, if any. */
+  lastPaidDay: string | null;
+  /** PAID this month, OVERDUE, DUE_SOON (within 3 days) or UPCOMING. Inactive bills are UPCOMING. */
+  state: 'PAID' | 'OVERDUE' | 'DUE_SOON' | 'UPCOMING';
+  /** Days until the due date; negative once overdue. */
+  daysUntilDue: number;
 }
 
 export interface ExpenseSummary {
@@ -1252,6 +1271,9 @@ export interface PosApi {
     update(input: UpdateExpenseInput): Promise<Expense>;
     delete(input: DeleteExpenseInput): Promise<void>;
     summary(range: DayRangeInput): Promise<ExpenseSummary>;
+    /** Regular bills with this month's state, the most urgent first. */
+    bills(): Promise<RecurringBill[]>;
+    saveBill(input: SaveRecurringBillInput): Promise<RecurringBill>;
   };
   expenseCategories: {
     list(input: LookupQueryInput): Promise<ExpenseCategory[]>;

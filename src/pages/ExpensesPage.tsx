@@ -39,6 +39,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useMoneyFormatter } from '../hooks/useSettings';
 import { useDebounced } from '../hooks/useDebounced';
 import ExpenseDialog from '../components/ExpenseDialog';
+import RegularBillsPanel from '../components/RegularBillsPanel';
 import ExpenseCategoriesDialog from '../components/ExpenseCategoriesDialog';
 import { PosApiError } from '@shared/errors';
 import ExportMenu from '../components/ExportMenu';
@@ -295,6 +296,8 @@ export default function ExpensesPage() {
           </Stack>
         </SummaryPanel>
       </Box>
+
+      <RegularBillsPanel categories={categories.data ?? []} />
 
       <Paper sx={historyTableSx}>
         <TableCardHeader

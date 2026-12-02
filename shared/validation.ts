@@ -570,7 +570,20 @@ const expenseFields = {
   notes: zOptionalText,
 };
 
-export const zCreateExpense = z.object(expenseFields).refine(paidThroughAccount, CHOOSE_SHOP_ACCOUNT);
+export const zCreateExpense = z
+  .object({ ...expenseFields, /** Set when this pays a regular bill. */ recurringBillId: zId.optional() })
+  .refine(paidThroughAccount, CHOOSE_SHOP_ACCOUNT);
+
+/** A regular bill (rent, salary, electricity): its usual amount and the day of the month it is due. */
+export const zSaveRecurringBill = z.object({
+  id: zId.optional(),
+  name: z.string().trim().min(1, 'Name the bill').max(120),
+  categoryId: zId,
+  amount: zMinor.refine((v) => v > 0, 'Amount must be more than zero'),
+  dueDay: z.number().int().min(1, 'Day 1 to 31').max(31, 'Day 1 to 31'),
+  isActive: z.boolean().default(true),
+});
+export type SaveRecurringBillInput = z.output<typeof zSaveRecurringBill>;
 export const zUpdateExpense = z
   .object({ id: zId, ...expenseFields })
   .refine(paidThroughAccount, CHOOSE_SHOP_ACCOUNT);
