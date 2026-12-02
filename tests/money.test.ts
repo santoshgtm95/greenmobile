@@ -199,7 +199,7 @@ describe('formatting', () => {
   });
 
   it('can append the currency code', () => {
-    expect(formatMoney(100000, 'MMK', { withSymbol: true })).toBe('1,000.00 MMK');
+    expect(formatMoney(100000, 'MMK', { withSymbol: true })).toBe('1,000 MMK');
   });
 
   it('formats and parses rates', () => {

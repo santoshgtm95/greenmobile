@@ -126,7 +126,11 @@ export function serviceReport(range: DayRange, db: Db = getDatabase()): ServiceR
       `SELECT s.serviceNumber, s.customerName,
               s.deviceBrand || ' ' || s.deviceModel AS device,
               s.imei, s.status, s.receivedDay, s.finalCost, s.partsCost,
-              s.finalCost - s.partsCost AS grossProfit,
+              -- A cancelled job earns only what the shop kept, not its line total.
+              CASE WHEN s.status = 'CANCELLED'
+                THEN COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p
+                                WHERE p.serviceOrderId = s.id), 0)
+                ELSE s.finalCost END - s.partsCost AS grossProfit,
               COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p
                          WHERE p.serviceOrderId = s.id), 0) AS amountPaid,
               CASE WHEN s.status = 'CANCELLED' THEN 0 ELSE MAX(0, s.finalCost -

@@ -26,6 +26,7 @@ import {
 import { createProduct } from '../electron/services/product.service';
 import { cancelSale, createSale, refundSale } from '../electron/services/sale.service';
 import { addServiceItem, addServicePayment, changeServiceStatus, createServiceOrder, removeServiceItem, serviceSummary } from '../electron/services/service.service';
+import { serviceReport } from '../electron/services/report-builder.service';
 import { businessDay } from '../shared/datetime';
 import { zCreateExpense, zSalePayment, type FirstRunSetupInput } from '../shared/validation';
 
@@ -395,6 +396,8 @@ describe('service payments', () => {
     expect([order.amountPaid, order.finalCost, order.balance, items[0].description]).toEqual([5_000, 5_000, 0, 'Cancellation charge']);
     const summary = serviceSummary({ from: '2000-01-01', to: '2999-12-31' }, ctx.db);
     expect([summary.revenue, summary.delivered, summary.outstanding]).toEqual([5_000, 0, 0]);
+    const [row] = serviceReport({ from: '2000-01-01', to: '2999-12-31' }, ctx.db);
+    expect([row.grossProfit, row.balance]).toEqual([5_000, 0]);
   });
 
   it('gives back the difference when the repair comes in under what was paid', () => {
