@@ -25,7 +25,7 @@ import {
 } from '../electron/services/expense.service';
 import { createProduct } from '../electron/services/product.service';
 import { cancelSale, createSale, refundSale } from '../electron/services/sale.service';
-import { addServiceItem, addServicePayment, createServiceOrder, removeServiceItem } from '../electron/services/service.service';
+import { addServiceItem, addServicePayment, changeServiceStatus, createServiceOrder, removeServiceItem } from '../electron/services/service.service';
 import { businessDay } from '../shared/datetime';
 import { zCreateExpense, zSalePayment, type FirstRunSetupInput } from '../shared/validation';
 
@@ -346,5 +346,82 @@ describe('service payments', () => {
     expect(cash()).toBe(startCash - 78_240);
     line(false); // recorded, not paid
     expect(cash()).toBe(startCash - 78_240);
+  });
+
+  it('gives the deposit back when the job is cancelled', () => {
+    const detail = createServiceOrder(
+      {
+        customerId: undefined, customerName: 'Walk-in', customerPhone: undefined, deviceBrand: 'Apple', deviceModel: 'iPhone 12',
+        imei: undefined, serialNumber: undefined, problemDescription: 'Board', initialCondition: undefined,
+        estimatedCost: 90_000, expectedDate: undefined, notes: undefined,
+        depositAmount: 90_000, depositMethod: 'BANK_TRANSFER', depositShopAccountId: shopAccount,
+      },
+      actor,
+      ctx.db,
+    );
+    const cancel = (paymentMethod?: 'CASH' | 'BANK_TRANSFER') =>
+      changeServiceStatus(
+        { serviceOrderId: detail.order.id, status: 'CANCELLED', note: undefined, paymentMethod, shopAccountId: paymentMethod ? shopAccount : undefined, referenceNumber: undefined },
+        actor,
+        ctx.db,
+      );
+    expect(() => cancel()).toThrow(/give back/);
+    expect(bank()).toBe(90_000);
+    const { order } = cancel('BANK_TRANSFER');
+    expect([bank(), order.amountPaid, order.status]).toEqual([0, 0, 'CANCELLED']);
+  });
+
+  it('keeps part of the deposit as a cancellation charge', () => {
+    const detail = createServiceOrder(
+      {
+        customerId: undefined, customerName: 'Walk-in', customerPhone: undefined, deviceBrand: 'Apple', deviceModel: 'iPhone 12',
+        imei: undefined, serialNumber: undefined, problemDescription: 'Board', initialCondition: undefined,
+        estimatedCost: 90_000, expectedDate: undefined, notes: undefined,
+        depositAmount: 90_000, depositMethod: 'CASH', depositShopAccountId: undefined,
+      },
+      actor,
+      ctx.db,
+    );
+    const cancel = (keepAmount: number) =>
+      changeServiceStatus(
+        { serviceOrderId: detail.order.id, status: 'CANCELLED', note: undefined, keepAmount, paymentMethod: 'CASH', referenceNumber: undefined },
+        actor,
+        ctx.db,
+      );
+    expect(() => cancel(90_001)).toThrow(/Keep that or less/);
+    const startCash = cash();
+    const { order, items } = cancel(5_000);
+    expect(cash()).toBe(startCash - 85_000);
+    expect([order.amountPaid, order.finalCost, order.balance, items[0].description]).toEqual([5_000, 5_000, 0, 'Cancellation charge']);
+  });
+
+  it('gives back the difference when the repair comes in under what was paid', () => {
+    // Estimate and full deposit 90,000 in cash; the real job is a 78,240 part (paid by bank) and a 6,000 fee.
+    const detail = createServiceOrder(
+      {
+        customerId: undefined, customerName: 'Walk-in', customerPhone: undefined, deviceBrand: 'Apple', deviceModel: 'iPhone 12',
+        imei: undefined, serialNumber: undefined, problemDescription: 'Board', initialCondition: undefined,
+        estimatedCost: 90_000, expectedDate: undefined, notes: undefined,
+        depositAmount: 90_000, depositMethod: 'CASH', depositShopAccountId: undefined,
+      },
+      actor,
+      ctx.db,
+    );
+    const id = detail.order.id;
+    const add = (type: 'PART' | 'LABOR', amount: number, payCost: boolean) =>
+      addServiceItem(
+        { serviceOrderId: id, productId: undefined, description: type, quantity: 1, unitCost: type === 'LABOR' ? 0 : amount, sellingPrice: amount, type, payCost, costShopAccountId: payCost ? shopAccount : undefined },
+        actor,
+        ctx.db,
+      );
+    add('PART', 78_240, true);
+    const { order } = add('LABOR', 6_000, false);
+    expect([order.finalCost, order.partsCost, bank()]).toEqual([84_240, 78_240, -78_240]);
+
+    const startCash = cash();
+    for (const status of ['REPAIRING', 'COMPLETED'] as const) changeServiceStatus({ serviceOrderId: id, status, note: undefined }, actor, ctx.db);
+    const done = changeServiceStatus({ serviceOrderId: id, status: 'DELIVERED', note: undefined, paymentMethod: 'CASH', referenceNumber: undefined }, actor, ctx.db);
+    expect(cash()).toBe(startCash - 5_760);
+    expect([done.order.amountPaid, done.order.balance]).toEqual([84_240, 0]);
   });
 });

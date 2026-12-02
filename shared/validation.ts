@@ -1174,9 +1174,12 @@ export const zChangeServiceStatus = z.object({
   /**
    * DELIVERED only — settle in the same step. `charge` prices a job that has
    * no lines yet (it defaults to the estimate); `paymentMethod` takes whatever
-   * is still owing.
+   * is still owing, or gives back an overpayment. CANCELLED: `paymentMethod`
+   * gives back everything paid.
    */
   charge: zMinor.optional(),
+  /** CANCELLED only: part of what was paid that the shop keeps as a cancellation charge. */
+  keepAmount: zMinor.optional(),
   paymentMethod: zPaymentMethod.optional(),
   shopAccountId: zId.optional(),
   referenceNumber: zShortText,

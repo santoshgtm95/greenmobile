@@ -92,6 +92,8 @@ export interface ServiceItemRow {
   total: number;
   type: ServiceItemType;
   createdAt: string;
+  /** "Cash in hand" or the shop account the cost was paid from; null when adding it paid nothing. */
+  costPaidFrom: string | null;
 }
 
 export interface ServicePaymentRow {
@@ -138,9 +140,13 @@ export function getServiceOrder(id: string, db: Db = getDatabase()): ServiceOrde
   const items = db
     .prepare(
       `SELECT i.id, i.serviceOrderId, i.productId, p.name AS productName, i.description,
-              i.quantity, i.unitCost, i.sellingPrice, i.total, i.type, i.createdAt
+              i.quantity, i.unitCost, i.sellingPrice, i.total, i.type, i.createdAt,
+              CASE WHEN i.costMoneyLinked = 1 AND i.costShopAccountId IS NULL THEN 'Cash in hand'
+                   WHEN i.costMoneyLinked = 1 THEN COALESCE(b.name || ' ', '') || sa.accountNumber END AS costPaidFrom
          FROM "ServiceItem" i
          LEFT JOIN "Product" p ON p.id = i.productId
+         LEFT JOIN "ShopBankAccount" sa ON sa.id = i.costShopAccountId
+         LEFT JOIN "BankAccount" b ON b.id = sa.bankAccountId
         WHERE i.serviceOrderId = ?
         ORDER BY i.createdAt ASC`,
     )
@@ -608,7 +614,7 @@ function addPaymentInternal(
     {
       shopAccountId,
       amount: input.amount,
-      source: input.isDeposit ? 'Service deposit' : 'Service payment',
+      source: input.amount < 0 ? 'Service refund' : input.isDeposit ? 'Service deposit' : 'Service payment',
       reference: serviceNumber,
     },
     actor,
@@ -735,6 +741,62 @@ export function changeServiceStatus(
           db,
         );
       }
+      // The repair came in under what was paid (a full deposit on a higher estimate): give the rest back.
+      const done = getServiceOrder(input.serviceOrderId, db).order;
+      const over = done.amountPaid - done.finalCost;
+      if (over > 0 && input.paymentMethod) {
+        addPaymentInternal(
+          {
+            serviceOrderId: order.id,
+            amount: -over,
+            paymentMethod: input.paymentMethod,
+            shopAccountId: input.shopAccountId,
+            referenceNumber: input.referenceNumber,
+            notes: 'Given back on delivery',
+            isDeposit: false,
+          },
+          actor,
+          db,
+        );
+      }
+    }
+
+    // A cancelled job gives back what the customer paid (deposit and any payments),
+    // less any part the shop keeps as a cancellation charge. Costs already paid out stay spent.
+    const keep = input.status === 'CANCELLED' ? (input.keepAmount ?? 0) : 0;
+    if (keep > order.amountPaid) {
+      throw errors.validation(`Only ${order.amountPaid} was paid. Keep that or less.`, {
+        keepAmount: 'More than the customer paid',
+      });
+    }
+    if (keep > 0) {
+      // Recorded as a labour line so the job and its reports show what the shop kept.
+      addServiceItem(
+        { serviceOrderId: order.id, description: 'Cancellation charge', quantity: 1, unitCost: 0, sellingPrice: keep, type: 'LABOR', payCost: false },
+        actor,
+        db,
+      );
+    }
+    const refund = order.amountPaid - keep;
+    if (input.status === 'CANCELLED' && refund > 0) {
+      if (!input.paymentMethod) {
+        throw errors.validation(`Choose how to give back the ${refund} owed to the customer.`, {
+          paymentMethod: 'Required to give the deposit back',
+        });
+      }
+      addPaymentInternal(
+        {
+          serviceOrderId: order.id,
+          amount: -refund,
+          paymentMethod: input.paymentMethod,
+          shopAccountId: input.shopAccountId,
+          referenceNumber: input.referenceNumber,
+          notes: 'Given back on cancellation',
+          isDeposit: false,
+        },
+        actor,
+        db,
+      );
     }
 
     // Handing the device back is the point at which the money must be settled.

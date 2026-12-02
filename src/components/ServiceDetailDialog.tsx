@@ -34,6 +34,7 @@ import { useMoneyFormatter } from '../hooks/useSettings';
 import MoneyField from './MoneyField';
 import ServicePartPicker from './ServicePartPicker';
 import ServiceDeliverDialog from './ServiceDeliverDialog';
+import ServiceCancelDialog from './ServiceCancelDialog';
 import ShopAccountSelect from './ShopAccountSelect';
 import CashInHandBox from './CashInHandBox';
 import { PosApiError } from '@shared/errors';
@@ -41,7 +42,6 @@ import {
   SERVICE_STATUS_LABELS,
   SERVICE_STATUS_TRANSITIONS,
   SERVICE_ITEM_TYPE_LABELS,
-  PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   type PaymentMethod,
   type ServiceItemType,
@@ -67,15 +67,15 @@ export default function ServiceDetailDialog({
   const [diagnosis, setDiagnosis] = useState('');
   const [partPickerOpen, setPartPickerOpen] = useState(false);
   const [delivering, setDelivering] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
+  // One amount per line: what the customer is charged. For anything bought for the
+  // job (a part, an outside repair, tax) it is also what the shop pays, from cash or a bank.
   const emptyItem = {
     description: '',
-    quantity: 1,
-    sellingPrice: 0,
-    type: 'LABOR' as ServiceItemType,
-    // What the shop pays for it (an outside repair, a part bought in), and where that money comes from.
-    unitCost: 0,
-    costFrom: 'NONE' as 'NONE' | 'CASH' | 'BANK',
+    type: 'PART' as ServiceItemType,
+    amount: 0,
+    costFrom: 'CASH' as 'NONE' | 'CASH' | 'BANK',
     costShopAccountId: '',
   };
   const [newItem, setNewItem] = useState(emptyItem);
@@ -97,6 +97,11 @@ export default function ServiceDetailDialog({
   const manage = can('services.manage');
   // Changing what is already on the order (diagnosis, removing a part).
   const edit = can('services.edit');
+
+  // Starts at what would otherwise be given back, so keeping it as our charge is one click.
+  const giveBack = order && order.finalCost > 0 ? Math.max(0, order.amountPaid - order.finalCost) : 0;
+  const [serviceCharge, setServiceCharge] = useState(0);
+  useEffect(() => setServiceCharge(giveBack), [giveBack]);
 
   // Follow the server's diagnosis unless the user is mid-edit.
   useEffect(() => {
@@ -320,17 +325,15 @@ export default function ServiceDetailDialog({
                 <TableRow>
                   <TableCell>Item</TableCell>
                   <TableCell>Type</TableCell>
-                  <TableCell align="right">Qty</TableCell>
-                  <TableCell align="right">Our cost</TableCell>
-                  <TableCell align="right">Charge</TableCell>
+                  <TableCell align="right">Amount</TableCell>
                   <TableCell align="right" />
                 </TableRow>
               </TableHead>
               <TableBody>
                 {detail.items.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} align="center" sx={{ py: 2, color: 'text.secondary' }}>
-                      No parts or costs yet.
+                    <TableCell colSpan={4} align="center" sx={{ py: 2, color: 'text.secondary' }}>
+                      Nothing added yet. Add the parts, outside repairs, tax and labour as the repair goes.
                     </TableCell>
                   </TableRow>
                 )}
@@ -338,21 +341,19 @@ export default function ServiceDetailDialog({
                   <TableRow key={item.id}>
                     <TableCell>
                       {item.description}
-                      {item.productId && (
+                      {(item.productId || item.costPaidFrom) && (
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                          from stock
+                          {item.productId
+                            ? `from stock${item.quantity > 1 ? ` × ${item.quantity}` : ''}`
+                            : `paid from ${item.costPaidFrom}`}
                         </Typography>
                       )}
                     </TableCell>
                     <TableCell>
                       <Chip size="small" variant="outlined" label={SERVICE_ITEM_TYPE_LABELS[item.type]} />
                     </TableCell>
-                    <TableCell align="right">{item.quantity}</TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {item.unitCost > 0 ? money(item.unitCost * item.quantity) : '—'}
-                    </TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                      {item.total > 0 ? money(item.total) : '—'}
+                      {money(item.total || item.unitCost * item.quantity)}
                     </TableCell>
                     <TableCell align="right">
                       {editable && edit && (
@@ -393,75 +394,68 @@ export default function ServiceDetailDialog({
                     onChange={(e) =>
                       setNewItem((f) => ({ ...f, type: e.target.value as ServiceItemType }))
                     }
-                    sx={{ minWidth: 120 }}
+                    sx={{ minWidth: 150 }}
                   >
-                    <MenuItem value="LABOR">Labour</MenuItem>
                     <MenuItem value="PART">Part (bought in)</MenuItem>
+                    <MenuItem value="OTHER">Outside repair / other</MenuItem>
                     <MenuItem value="TAX">Tax payment</MenuItem>
-                    <MenuItem value="OTHER">Other</MenuItem>
+                    <MenuItem value="LABOR">Labour (our fee)</MenuItem>
                   </TextField>
-                  <TextField
-                    label="Qty"
-                    type="number"
-                    value={newItem.quantity}
-                    onChange={(e) =>
-                      setNewItem((f) => ({ ...f, quantity: Math.max(1, Number(e.target.value) || 1) }))
-                    }
-                    sx={{ maxWidth: 90 }}
-                  />
                   <MoneyField
-                    label="Our cost (each)"
-                    value={newItem.unitCost}
-                    onChange={(v) => setNewItem((f) => ({ ...f, unitCost: v }))}
+                    label="Amount"
+                    value={newItem.amount}
+                    onChange={(v) => setNewItem((f) => ({ ...f, amount: v }))}
                   />
-                  <TextField
-                    select
-                    label="Cost paid from"
-                    value={newItem.costFrom}
-                    disabled={newItem.unitCost <= 0}
-                    onChange={(e) =>
-                      setNewItem((f) => ({ ...f, costFrom: e.target.value as typeof f.costFrom }))
-                    }
-                    sx={{ minWidth: 160 }}
-                  >
-                    <MenuItem value="NONE">Not paid now</MenuItem>
-                    <MenuItem value="CASH">Cash in hand</MenuItem>
-                    <MenuItem value="BANK">Bank account</MenuItem>
-                  </TextField>
+                  {/* Labour is the shop's own fee: nothing is paid out for it. */}
+                  {newItem.type !== 'LABOR' && (
+                    <TextField
+                      select
+                      label="Paid from"
+                      value={newItem.costFrom}
+                      onChange={(e) =>
+                        setNewItem((f) => ({ ...f, costFrom: e.target.value as typeof f.costFrom }))
+                      }
+                      sx={{ minWidth: 150 }}
+                    >
+                      <MenuItem value="CASH">Cash in hand</MenuItem>
+                      <MenuItem value="BANK">Bank account</MenuItem>
+                      <MenuItem value="NONE">Not paid yet</MenuItem>
+                    </TextField>
+                  )}
                   <Button
                     variant="contained"
                     startIcon={<AddIcon />}
                     onClick={() =>
                       addItem.mutate({
                         description: newItem.description.trim(),
-                        quantity: newItem.quantity,
-                        sellingPrice: newItem.sellingPrice,
+                        quantity: 1,
+                        sellingPrice: newItem.amount,
                         type: newItem.type,
-                        unitCost: newItem.unitCost,
-                        costFrom: newItem.unitCost > 0 ? newItem.costFrom : 'NONE',
+                        unitCost: newItem.type === 'LABOR' ? 0 : newItem.amount,
+                        costFrom: newItem.type === 'LABOR' ? 'NONE' : newItem.costFrom,
                         costShopAccountId: newItem.costShopAccountId,
                       })
                     }
                     disabled={
                       addItem.isPending ||
                       !newItem.description.trim() ||
-                      newItem.unitCost <= 0 ||
-                      (newItem.unitCost > 0 && newItem.costFrom === 'BANK' && !newItem.costShopAccountId)
+                      newItem.amount <= 0 ||
+                      (newItem.type !== 'LABOR' && newItem.costFrom === 'BANK' && !newItem.costShopAccountId)
                     }
                     sx={{ mt: 0.25 }}
                   >
                     Add
                   </Button>
                 </Stack>
-                {newItem.unitCost > 0 && newItem.costFrom === 'BANK' && (
+                {newItem.type !== 'LABOR' && newItem.costFrom === 'BANK' && (
                   <ShopAccountSelect
-                    label="Cost paid from"
+                    label="Paid from"
                     value={newItem.costShopAccountId}
                     onChange={(costShopAccountId) => setNewItem((f) => ({ ...f, costShopAccountId }))}
                     sx={{ mt: 1.5, maxWidth: 420 }}
                   />
                 )}
-                {newItem.unitCost > 0 && newItem.costFrom === 'CASH' && (
+                {newItem.type !== 'LABOR' && newItem.costFrom === 'CASH' && (
                   <Box sx={{ mt: 1.5, maxWidth: 420 }}>
                     <CashInHandBox />
                   </Box>
@@ -485,7 +479,7 @@ export default function ServiceDetailDialog({
                     <Typography variant="body2" sx={{ flexGrow: 1 }}>
                       {formatInstant(p.paymentDate)} ·{' '}
                       {PAYMENT_METHOD_LABELS[p.paymentMethod as PaymentMethod] ?? p.paymentMethod}
-                      {p.isDeposit === 1 ? ' (deposit)' : ''}
+                      {p.isDeposit === 1 ? ' (deposit)' : p.amount < 0 ? ' (given back)' : ''}
                     </Typography>
                     <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                       {money(p.amount)}
@@ -502,18 +496,18 @@ export default function ServiceDetailDialog({
                     />
                     <TextField
                       select
-                      label="Method"
-                      value={payment.paymentMethod}
+                      label="Paid by"
+                      value={payment.paymentMethod === 'CASH' ? 'CASH' : 'BANK'}
                       onChange={(e) =>
-                        setPayment((f) => ({ ...f, paymentMethod: e.target.value as PaymentMethod }))
+                        setPayment((f) => ({
+                          ...f,
+                          paymentMethod: e.target.value === 'CASH' ? 'CASH' : 'BANK_TRANSFER',
+                        }))
                       }
-                      sx={{ minWidth: 150 }}
+                      sx={{ minWidth: 120 }}
                     >
-                      {PAYMENT_METHODS.map((method) => (
-                        <MenuItem key={method} value={method}>
-                          {PAYMENT_METHOD_LABELS[method]}
-                        </MenuItem>
-                      ))}
+                      <MenuItem value="CASH">Cash</MenuItem>
+                      <MenuItem value="BANK">Bank</MenuItem>
                     </TextField>
                     <Button
                       variant="contained"
@@ -546,25 +540,67 @@ export default function ServiceDetailDialog({
 
               <Box sx={{ flex: 1 }}>
                 <Stack spacing={0.5}>
-                  <Row label="Estimate given" value={money(order.estimatedCost)} />
-                  <Row label="Our costs" value={money(order.partsCost)} />
-                  {/* Until something is charged, the estimate is what the customer will pay. */}
-                  <Row label="Profit" value={money((order.finalCost || order.estimatedCost) - order.partsCost)} />
+                  {/* The estimate is only what the customer was told; the lines are the real price. */}
+                  <Row label="Estimate (told to customer)" value={money(order.estimatedCost)} />
                   <Divider sx={{ my: 0.5 }} />
-                  <Row label="Total charge" value={money(order.finalCost)} bold />
+                  <Row
+                    label="Actual total"
+                    value={order.finalCost > 0 ? money(order.finalCost) : 'Nothing added yet'}
+                    bold
+                  />
                   <Row label="Paid" value={money(order.amountPaid)} />
-                  {order.finalCost === 0 && order.estimatedCost > order.amountPaid ? (
-                    // No lines yet: the estimate is what will be charged on delivery.
-                    <Row
-                      label="Owing on the estimate"
-                      value={money(order.estimatedCost - order.amountPaid)}
-                      bold
-                      tone="error"
-                    />
+                  {order.finalCost === 0 ? (
+                    order.estimatedCost > order.amountPaid && (
+                      <Row
+                        label="Owing on the estimate"
+                        value={money(order.estimatedCost - order.amountPaid)}
+                        bold
+                        tone="error"
+                      />
+                    )
                   ) : order.balance > 0 ? (
                     <Row label="Still owing" value={money(order.balance)} bold tone="error" />
+                  ) : order.amountPaid > order.finalCost ? (
+                    <Row
+                      label="To give back"
+                      value={money(order.amountPaid - order.finalCost)}
+                      bold
+                      tone="warning"
+                    />
                   ) : (
                     <Row label="Settled" value={money(order.finalCost)} tone="success" />
+                  )}
+                  {editable && manage && (
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', pt: 1 }}>
+                      <MoneyField
+                        size="small"
+                        label="Our service charges"
+                        value={serviceCharge}
+                        onChange={setServiceCharge}
+                        helperText="Kept from what the customer paid; added as a labour line"
+                        sx={{ flex: 1 }}
+                      />
+                      <Button
+                        variant="outlined"
+                        startIcon={<AddIcon />}
+                        disabled={addItem.isPending || serviceCharge <= 0}
+                        onClick={() =>
+                          addItem.mutate({
+                            description: 'Service charge',
+                            quantity: 1,
+                            sellingPrice: serviceCharge,
+                            type: 'LABOR',
+                          })
+                        }
+                        sx={{ mt: 0.25 }}
+                      >
+                        Add
+                      </Button>
+                    </Stack>
+                  )}
+                  {(order.finalCost > 0 || serviceCharge > 0) && (
+                    // Includes the service charge typed above but not added yet.
+                    <Row label="Our profit" value={money(order.finalCost - order.partsCost + serviceCharge)} />
                   )}
                 </Stack>
               </Box>
@@ -613,8 +649,14 @@ export default function ServiceDetailDialog({
                     key={next}
                     variant={next === 'CANCELLED' ? 'outlined' : 'contained'}
                     color={next === 'CANCELLED' ? 'error' : next === 'DELIVERED' ? 'success' : 'primary'}
-                    // Delivering settles the money first, in its own small dialog.
-                    onClick={() => (next === 'DELIVERED' ? setDelivering(true) : changeStatus.mutate(next))}
+                    // Delivering and cancelling settle the money first, each in its own small dialog.
+                    onClick={() =>
+                      next === 'DELIVERED'
+                        ? setDelivering(true)
+                        : next === 'CANCELLED'
+                          ? setCancelling(true)
+                          : changeStatus.mutate(next)
+                    }
                     disabled={changeStatus.isPending}
                   >
                     {next === 'CANCELLED' ? 'Cancel job' : `Mark ${SERVICE_STATUS_LABELS[next]}`}
@@ -644,6 +686,16 @@ export default function ServiceDetailDialog({
           onDelivered={() => {
             setDelivering(false);
             succeed('Payment taken and the job is delivered.');
+          }}
+        />
+      )}
+      {cancelling && detail && (
+        <ServiceCancelDialog
+          detail={detail}
+          onClose={() => setCancelling(false)}
+          onCancelled={() => {
+            setCancelling(false);
+            succeed('Job cancelled.');
           }}
         />
       )}
@@ -688,7 +740,7 @@ function Row({
   label: string;
   value: string;
   bold?: boolean;
-  tone?: 'error' | 'success';
+  tone?: 'error' | 'success' | 'warning';
 }) {
   return (
     <Stack direction="row">

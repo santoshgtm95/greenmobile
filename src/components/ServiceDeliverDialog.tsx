@@ -52,6 +52,8 @@ export default function ServiceDeliverDialog({
 
   const remaining = Math.max(0, charge - order.amountPaid);
   const overpaid = order.amountPaid - charge;
+  // Money changes hands either way: taken in, or given back.
+  const moving = remaining > 0 || overpaid > 0;
 
   const deliver = useMutation({
     mutationFn: () =>
@@ -60,8 +62,8 @@ export default function ServiceDeliverDialog({
         status: 'DELIVERED',
         note: undefined,
         charge: unpriced ? charge : undefined,
-        paymentMethod: remaining > 0 ? paymentMethod : undefined,
-        shopAccountId: remaining > 0 && paymentMethod !== 'CASH' ? shopAccountId : undefined,
+        paymentMethod: moving ? paymentMethod : undefined,
+        shopAccountId: moving && paymentMethod !== 'CASH' ? shopAccountId : undefined,
         referenceNumber: referenceNumber.trim() || undefined,
       }),
     onSuccess: onDelivered,
@@ -98,24 +100,24 @@ export default function ServiceDeliverDialog({
               <Divider sx={{ my: 0.5 }} />
               <SummaryLine
                 strong
-                label={remaining > 0 ? 'Take now' : 'Nothing to take'}
-                value={money(remaining)}
-                tone={remaining > 0 ? 'error.main' : 'success.main'}
+                label={remaining > 0 ? 'Take now' : overpaid > 0 ? 'Give back' : 'Nothing to take'}
+                value={money(remaining > 0 ? remaining : Math.max(0, overpaid))}
+                tone={remaining > 0 ? 'error.main' : overpaid > 0 ? 'warning.main' : 'success.main'}
               />
             </Stack>
           </Paper>
 
           {overpaid > 0 && (
-            <Alert severity="warning">
-              The customer has paid {money(overpaid)} more than the charge. Give that back
-              before handing the device over.
+            <Alert severity="info">
+              The repair came to less than the customer paid. Give back {money(overpaid)}; it comes
+              out of cash in hand or the bank account you choose.
             </Alert>
           )}
 
-          {remaining > 0 && (
+          {moving && (
             <TextField
               select
-              label="Paid by"
+              label={remaining > 0 ? 'Paid by' : 'Give back by'}
               value={paymentMethod === 'CASH' ? 'CASH' : 'BANK'}
               // Cash goes into cash in hand; Bank into the chosen shop account.
               onChange={(e) => setPaymentMethod(e.target.value === 'CASH' ? 'CASH' : 'BANK_TRANSFER')}
@@ -124,10 +126,14 @@ export default function ServiceDeliverDialog({
               <MenuItem value="BANK">Bank</MenuItem>
             </TextField>
           )}
-          {remaining > 0 && paymentMethod === 'CASH' && <CashInHandBox />}
-          {remaining > 0 && paymentMethod !== 'CASH' && (
+          {moving && paymentMethod === 'CASH' && <CashInHandBox />}
+          {moving && paymentMethod !== 'CASH' && (
             <>
-              <ShopAccountSelect label="Received into" value={shopAccountId} onChange={setShopAccountId} />
+              <ShopAccountSelect
+                label={remaining > 0 ? 'Received into' : 'Given back from'}
+                value={shopAccountId}
+                onChange={setShopAccountId}
+              />
               <TextField
                 label="Reference"
                 value={referenceNumber}
@@ -145,7 +151,7 @@ export default function ServiceDeliverDialog({
         <Button
           variant="contained"
           color="success"
-          disabled={deliver.isPending || (remaining > 0 && paymentMethod !== 'CASH' && !shopAccountId)}
+          disabled={deliver.isPending || (moving && paymentMethod !== 'CASH' && !shopAccountId)}
           onClick={() => {
             setError(null);
             deliver.mutate();
@@ -155,7 +161,9 @@ export default function ServiceDeliverDialog({
             ? 'Saving…'
             : remaining > 0
               ? `Take ${money(remaining)} and deliver`
-              : 'Mark delivered'}
+              : overpaid > 0
+                ? `Give back ${money(overpaid)} and deliver`
+                : 'Mark delivered'}
         </Button>
       </DialogActions>
     </MovementDialog>

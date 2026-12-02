@@ -879,6 +879,8 @@ export interface ServiceItem {
   total: number;
   type: ServiceItemType;
   createdAt: string;
+  /** "Cash in hand" or the shop account the cost was paid from; null when adding it paid nothing. */
+  costPaidFrom: string | null;
 }
 
 export interface ServicePayment {
