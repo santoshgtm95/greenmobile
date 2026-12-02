@@ -10,6 +10,8 @@ import {
   Stack,
   Switch,
   FormControlLabel,
+  Tab,
+  Tabs,
   Table,
   TableBody,
   TableCell,
@@ -32,6 +34,7 @@ import { useMoneyFormatter } from '../hooks/useSettings';
 import { useDebounced } from '../hooks/useDebounced';
 import CustomerDialog from '../components/CustomerDialog';
 import CustomerDetailDialog from '../components/CustomerDetailDialog';
+import DuesPanel from '../components/DuesPanel';
 import { PosApiError } from '@shared/errors';
 import ExportMenu from '../components/ExportMenu';
 import { formatInstant } from '@shared/datetime';
@@ -61,6 +64,7 @@ export default function CustomersPage() {
   const [pageSize, setPageSize] = useState(25);
   const [editing, setEditing] = useState<Customer | null | undefined>(undefined);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'customers' | 'dues'>('customers');
 
   const debouncedSearch = useDebounced(search, 250);
 
@@ -95,6 +99,15 @@ export default function CustomersPage() {
         }
       />
 
+      <Tabs value={tab} onChange={(_e, next) => setTab(next)}>
+        <Tab value="customers" label="Customers" />
+        <Tab value="dues" label="Who owes us" />
+      </Tabs>
+
+      {tab === 'dues' ? (
+        <DuesPanel />
+      ) : (
+      <>
       {customers.isError && (
         <Alert severity="error">
           {customers.error instanceof PosApiError
@@ -245,6 +258,8 @@ export default function CustomersPage() {
           rowsPerPageOptions={[25, 50, 100]}
         />
       </Paper>
+      </>
+      )}
 
       {editing !== undefined && (
         <CustomerDialog

@@ -13,6 +13,7 @@ import { recordAudit } from './audit.service';
 import { nextNumber } from './sequence.service';
 import type { SessionUser } from '../session';
 import type { CreateCustomerInput, UpdateCustomerInput, PagingInput } from '../../shared/validation';
+import type { CustomerDue } from '../../shared/api';
 
 export const WALK_IN_CUSTOMER_NAME = 'Walk-in Customer';
 
@@ -205,6 +206,35 @@ export function purchaseHistory(
         LIMIT ?`,
     )
     .all(customerId, limit) as CustomerPurchaseRow[];
+}
+
+/**
+ * Everyone who still owes the shop: completed sales not paid in full, and open repair
+ * jobs whose charges exceed what was paid. Oldest first, so the longest-waiting debts lead.
+ */
+export function listDues(db: Db = getDatabase()): CustomerDue[] {
+  return db
+    .prepare(
+      `SELECT * FROM (
+         SELECT 'SALE' AS kind, s.id, s.invoiceNumber AS number, s.customerName,
+                COALESCE(s.customerPhone, c.phone) AS customerPhone, s.saleDate AS date,
+                s.status, s.grandTotal AS total, s.amountPaid AS paid,
+                s.grandTotal - s.amountPaid AS balance
+           FROM "Sale" s LEFT JOIN "Customer" c ON c.id = s.customerId
+          WHERE s.status = 'COMPLETED' AND s.grandTotal > s.amountPaid
+         UNION ALL
+         SELECT 'SERVICE', o.id, o.serviceNumber, o.customerName,
+                COALESCE(o.customerPhone, c.phone), COALESCE(o.completedDate, o.receivedDate),
+                o.status, o.finalCost, o.paid, o.finalCost - o.paid
+           FROM (SELECT so.*, COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p
+                                         WHERE p.serviceOrderId = so.id), 0) AS paid
+                   FROM "ServiceOrder" so
+                  WHERE so.status NOT IN ('DELIVERED', 'CANCELLED')) o
+           LEFT JOIN "Customer" c ON c.id = o.customerId
+          WHERE o.finalCost > o.paid
+       ) ORDER BY date ASC`,
+    )
+    .all() as CustomerDue[];
 }
 
 export interface CustomerServiceRow {

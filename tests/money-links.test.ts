@@ -27,6 +27,7 @@ import { createProduct } from '../electron/services/product.service';
 import { cancelSale, createSale, refundSale } from '../electron/services/sale.service';
 import { addServiceItem, addServicePayment, changeServiceStatus, createServiceOrder, removeServiceItem, serviceSummary } from '../electron/services/service.service';
 import { serviceReport } from '../electron/services/report-builder.service';
+import { listDues } from '../electron/services/customer.service';
 import { businessDay } from '../shared/datetime';
 import { zCreateExpense, zSalePayment, type FirstRunSetupInput } from '../shared/validation';
 
@@ -398,6 +399,31 @@ describe('service payments', () => {
     expect([summary.revenue, summary.delivered, summary.outstanding]).toEqual([5_000, 0, 0]);
     const [row] = serviceReport({ from: '2000-01-01', to: '2999-12-31' }, ctx.db);
     expect([row.grossProfit, row.balance]).toEqual([5_000, 0]);
+  });
+
+  it('lists open repair balances in "who owes us" until the job is cancelled', () => {
+    const detail = createServiceOrder(
+      {
+        customerId: undefined, customerName: 'Walk-in', customerPhone: '0912', deviceBrand: 'Apple', deviceModel: 'iPhone 12',
+        imei: undefined, serialNumber: undefined, problemDescription: 'Screen', initialCondition: undefined,
+        estimatedCost: 30_000, expectedDate: undefined, notes: undefined,
+        depositAmount: 10_000, depositMethod: 'CASH', depositShopAccountId: undefined,
+      },
+      actor,
+      ctx.db,
+    );
+    addServiceItem(
+      { serviceOrderId: detail.order.id, productId: undefined, description: 'Screen', quantity: 1, unitCost: 0, sellingPrice: 30_000, type: 'LABOR' },
+      actor,
+      ctx.db,
+    );
+    expect(listDues(ctx.db)).toMatchObject([{ kind: 'SERVICE', customerPhone: '0912', total: 30_000, paid: 10_000, balance: 20_000 }]);
+    changeServiceStatus(
+      { serviceOrderId: detail.order.id, status: 'CANCELLED', note: undefined, keepAmount: 10_000, paymentMethod: undefined, referenceNumber: undefined },
+      actor,
+      ctx.db,
+    );
+    expect(listDues(ctx.db)).toEqual([]);
   });
 
   it('gives back the difference when the repair comes in under what was paid', () => {

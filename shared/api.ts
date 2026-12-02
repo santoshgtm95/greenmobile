@@ -373,6 +373,22 @@ export interface CustomerServiceJob {
   completedDate: string | null;
 }
 
+/** One unpaid sale or open repair job that still owes the shop money ("Who owes us"). */
+export interface CustomerDue {
+  kind: 'SALE' | 'SERVICE';
+  id: string;
+  number: string;
+  customerName: string;
+  customerPhone: string | null;
+  /** Sale date, or the repair's completed date (received date while still in the shop). */
+  date: string;
+  /** Repair status; 'COMPLETED' for sales. */
+  status: string;
+  total: number;
+  paid: number;
+  balance: number;
+}
+
 export interface Expense {
   id: string;
   expenseNumber: string;
@@ -1213,6 +1229,7 @@ export interface PosApi {
       purchases: CustomerPurchase[];
       services: CustomerServiceJob[];
     }>;
+    dues(): Promise<CustomerDue[]>;
   };
   expenses: {
     list(query: ExpenseListQuery): Promise<Page<Expense> & { totalAmount: number }>;

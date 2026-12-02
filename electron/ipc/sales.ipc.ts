@@ -19,6 +19,7 @@ import {
   zRefundSale,
   zSaleId,
   zReceiveSalePayment,
+  zNoPayload,
 } from '../../shared/validation';
 import {
   listCustomers,
@@ -27,6 +28,7 @@ import {
   updateCustomer,
   purchaseHistory,
   serviceHistory,
+  listDues,
 } from '../services/customer.service';
 import {
   createSale,
@@ -76,6 +78,10 @@ export function registerSalesIpc(): void {
       purchases: purchaseHistory(id),
       services: serviceHistory(id),
     }),
+  );
+
+  handle(CHANNELS.customers.dues, { access: 'permission', permission: 'customers.view' }, zNoPayload, () =>
+    listDues(),
   );
 
   // --- Sales ----------------------------------------------------------------

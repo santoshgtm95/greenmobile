@@ -74,6 +74,7 @@ export const CHANNELS = {
     create: 'customers:create',
     update: 'customers:update',
     history: 'customers:history',
+    dues: 'customers:dues',
   },
   expenses: {
     list: 'expenses:list',
