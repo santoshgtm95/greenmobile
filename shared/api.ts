@@ -33,6 +33,7 @@ import type { ImportPreview, ImportResult } from './import';
 import type {
   AddSerialsInput,
   AdjustStockInput,
+  ApplyStockCountInput,
   CancelSaleInput,
   ReceiveSalePaymentInput,
   CreateExpenseInput,
@@ -189,6 +190,15 @@ export interface Lookup {
 }
 
 /** Category → Sub Category → Sub Category. Counts include sub categories. */
+export interface StockCountItem {
+  id: string;
+  sku: string;
+  barcode: string | null;
+  name: string;
+  stockQuantity: number;
+  purchasePrice: number;
+}
+
 export interface ProductCategory extends Lookup {
   parentId: string | null;
   /** "Phones › Cases › Silicone"; the same text as a product's categoryName. */
@@ -1178,6 +1188,10 @@ export interface PosApi {
     update(input: UpdateProductInput): Promise<Product>;
     delete(input: { id: string }): Promise<{ deactivated: boolean }>;
     adjustStock(input: AdjustStockInput): Promise<Product>;
+    /** Active, non-serialized products to count (serialized ones follow their IMEIs). */
+    countSheet(input: { categoryId?: string }): Promise<StockCountItem[]>;
+    /** Sets every counted product to the level found, in one go. */
+    applyCount(input: ApplyStockCountInput): Promise<{ changed: number }>;
   };
   serials: {
     list(input: { productId: string; status?: SerialStatus }): Promise<ProductSerial[]>;

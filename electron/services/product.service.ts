@@ -21,9 +21,11 @@ import type {
   CreateProductInput,
   UpdateProductInput,
   AdjustStockInput,
+  ApplyStockCountInput,
   AddSerialsInput,
   ProductListQuery,
 } from '../../shared/validation';
+import type { StockCountItem } from '../../shared/api';
 
 export interface ProductRow {
   id: string;
@@ -525,6 +527,42 @@ export function adjustStock(
     );
 
     return getProduct(input.productId, db);
+  }, db);
+}
+
+/** Active, non-serialized products to count; a category includes its sub categories. */
+export function stockCountSheet(categoryId: string | undefined, db: Db = getDatabase()): StockCountItem[] {
+  return db
+    .prepare(
+      `SELECT id, sku, barcode, name, stockQuantity, purchasePrice
+         FROM "Product"
+        WHERE isActive = 1 AND isSerialized = 0
+          AND (? IS NULL OR categoryId IN (
+                SELECT id FROM "Category" WHERE id = ? OR parentId = ?
+                   OR parentId IN (SELECT id FROM "Category" WHERE parentId = ?)))
+        ORDER BY name COLLATE NOCASE`,
+    )
+    .all(categoryId ?? null, categoryId ?? null, categoryId ?? null, categoryId ?? null) as StockCountItem[];
+}
+
+/** Applies a stock count: each counted product is set to the level found, all or nothing. */
+export function applyStockCount(
+  input: ApplyStockCountInput,
+  actor: SessionUser,
+  db: Db = getDatabase(),
+): { changed: number } {
+  return transaction(() => {
+    let changed = 0;
+    for (const line of input.lines) {
+      const before = getProduct(line.productId, db).stockQuantity;
+      adjustStock(
+        { productId: line.productId, mode: 'SET', quantity: line.counted, transactionType: 'ADJUSTMENT', reason: `Stock count: ${input.reason}`.slice(0, 300) },
+        actor,
+        db,
+      );
+      if (before !== line.counted) changed += 1;
+    }
+    return { changed };
   }, db);
 }
 

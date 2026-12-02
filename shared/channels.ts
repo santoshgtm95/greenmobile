@@ -38,6 +38,8 @@ export const CHANNELS = {
     update: 'products:update',
     delete: 'products:delete',
     adjustStock: 'products:adjustStock',
+    countSheet: 'products:countSheet',
+    applyCount: 'products:applyCount',
   },
   serials: {
     list: 'serials:list',

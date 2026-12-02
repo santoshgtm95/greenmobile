@@ -13,6 +13,8 @@ import {
   zCreateProduct,
   zUpdateProduct,
   zAdjustStock,
+  zApplyStockCount,
+  zStockCountSheet,
   zAddSerials,
   zMarkSerialDefective,
   zSetSerialColor,
@@ -30,6 +32,8 @@ import {
   updateProduct,
   deleteProduct,
   adjustStock,
+  stockCountSheet,
+  applyStockCount,
   addSerials,
   markSerialDefective,
   setSerialColor,
@@ -102,6 +106,17 @@ export function registerCatalogIpc(): void {
     { access: 'permission', permission: 'inventory.adjust' },
     zAdjustStock,
     (input) => adjustStock(input, requireUser()),
+  );
+
+  handle(CHANNELS.products.countSheet, { access: 'permission', permission: 'inventory.adjust' }, zStockCountSheet, (q) =>
+    stockCountSheet(q.categoryId),
+  );
+
+  handle(
+    CHANNELS.products.applyCount,
+    { access: 'permission', permission: 'inventory.adjust' },
+    zApplyStockCount,
+    (input) => applyStockCount(input, requireUser()),
   );
 
   handle(

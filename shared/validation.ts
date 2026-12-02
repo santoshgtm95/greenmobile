@@ -390,6 +390,18 @@ export const zAdjustStock = z.object({
   unitCost: zMinor.optional(),
 });
 
+/** Stock count: the level found on the shelf for each counted product, applied together. */
+export const zApplyStockCount = z.object({
+  reason: z.string().trim().min(1, 'Give a reason for this count').max(300),
+  lines: z
+    .array(z.object({ productId: zId, counted: z.number().int().min(0).max(1_000_000) }))
+    .min(1, 'Count at least one product')
+    .max(10_000),
+});
+export type ApplyStockCountInput = z.output<typeof zApplyStockCount>;
+
+export const zStockCountSheet = z.object({ categoryId: zId.optional() });
+
 export const zAddSerials = z.object({
   productId: zId,
   serials: z.array(zSerialEntry).min(1, 'Add at least one IMEI or serial number').max(500),

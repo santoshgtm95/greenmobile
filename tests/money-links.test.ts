@@ -23,7 +23,7 @@ import {
   listExpenseCategories,
   updateExpense,
 } from '../electron/services/expense.service';
-import { createProduct } from '../electron/services/product.service';
+import { applyStockCount, createProduct, stockCountSheet } from '../electron/services/product.service';
 import { cancelSale, createSale, refundSale } from '../electron/services/sale.service';
 import { addServiceItem, addServicePayment, changeServiceStatus, createServiceOrder, removeServiceItem, serviceSummary } from '../electron/services/service.service';
 import { serviceReport } from '../electron/services/report-builder.service';
@@ -399,6 +399,22 @@ describe('service payments', () => {
     expect([summary.revenue, summary.delivered, summary.outstanding]).toEqual([5_000, 0, 0]);
     const [row] = serviceReport({ from: '2000-01-01', to: '2999-12-31' }, ctx.db);
     expect([row.grossProfit, row.balance]).toEqual([5_000, 0]);
+  });
+
+  it('applies a stock count to counted products only, without moving money', () => {
+    const a = product(5);
+    const b = product(3);
+    const c = product(2);
+    expect(stockCountSheet(undefined, ctx.db).map((p) => p.id).sort()).toEqual([a.id, b.id, c.id].sort());
+    const startCash = cash();
+    const result = applyStockCount(
+      { reason: 'Month end', lines: [{ productId: a.id, counted: 4 }, { productId: b.id, counted: 3 }] },
+      actor,
+      ctx.db,
+    );
+    expect(result.changed).toBe(1);
+    const stock = (id: string) => stockCountSheet(undefined, ctx.db).find((p) => p.id === id)?.stockQuantity;
+    expect([stock(a.id), stock(b.id), stock(c.id), cash()]).toEqual([4, 3, 2, startCash]);
   });
 
   it('lists open repair balances in "who owes us" until the job is cancelled', () => {

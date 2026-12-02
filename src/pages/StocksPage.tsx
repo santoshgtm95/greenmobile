@@ -54,6 +54,7 @@ import { PageHeader, TableCardHeader, pillTabsPaperSx, pillTabsSx } from '../com
 import CategoryTree, { type StockSelection } from './stocks/CategoryTree';
 import ProductDetail from './stocks/ProductDetail';
 import { LowStock, MovementLedger, StockFigures } from './stocks/InventoryParts';
+import StockCount from './stocks/StockCount';
 import { StockStateChip, reorderPointOf } from './stocks/stockState';
 import { PosApiError } from '@shared/errors';
 import type { Product } from '@shared/api';
@@ -69,6 +70,7 @@ const TABS = [
   { value: 'products', label: 'Products' },
   { value: 'movements', label: 'Movement history' },
   { value: 'low', label: 'Low stock' },
+  { value: 'count', label: 'Stock count' },
 ] as const;
 
 type TabValue = (typeof TABS)[number]['value'];
@@ -270,7 +272,7 @@ export default function StocksPage() {
           variant="scrollable"
           scrollButtons="auto"
         >
-          {TABS.map((entry) => (
+          {TABS.filter((entry) => entry.value !== 'count' || can('inventory.adjust')).map((entry) => (
             <Tab
               key={entry.value}
               value={entry.value}
@@ -286,6 +288,7 @@ export default function StocksPage() {
 
       {active === 'movements' && <MovementLedger />}
       {active === 'low' && <LowStock items={lowStock.data ?? []} loading={lowStock.isLoading} />}
+      {active === 'count' && can('inventory.adjust') && <StockCount />}
 
       {active === 'products' && (
         // Tree on the left of the list; on a narrow window it goes above the list instead.
