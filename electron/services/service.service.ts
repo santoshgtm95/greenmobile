@@ -122,9 +122,9 @@ const ORDER_SELECT = `
          s.createdAt,
          COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p WHERE p.serviceOrderId = s.id), 0)
            AS amountPaid,
-         MAX(0, s.finalCost -
+         CASE WHEN s.status = 'CANCELLED' THEN 0 ELSE MAX(0, s.finalCost -
              COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p WHERE p.serviceOrderId = s.id), 0))
-           AS balance
+           END AS balance
     FROM "ServiceOrder" s
     LEFT JOIN "User" u ON u.id = s.createdBy
 `;
@@ -860,9 +860,9 @@ export function allowedTransitions(status: ServiceStatus): ServiceStatus[] {
 export interface ServiceSummary {
   received: number;
   delivered: number;
-  /** Money charged on jobs delivered in the period. */
+  /** Money charged on jobs delivered in the period, plus what was kept on jobs cancelled in it. */
   revenue: number;
-  /** Cost of the parts consumed on those jobs. */
+  /** Cost of the parts consumed on those jobs (cancelled ones included). */
   partsCost: number;
   /** revenue - partsCost. Labour is profit; the shop's own time is not a cost here. */
   grossProfit: number;
@@ -883,12 +883,18 @@ export function serviceSummary(
 
   const delivered = db
     .prepare(
-      `SELECT COUNT(*) AS n, COALESCE(SUM(finalCost), 0) AS revenue,
-              COALESCE(SUM(partsCost), 0) AS partsCost
-         FROM "ServiceOrder"
-        WHERE status = 'DELIVERED' AND date(deliveredDate) BETWEEN ? AND ?`,
+      // A cancelled job earns only what the shop kept (payments less refunds) and still
+      // carries what was spent on it; it counts on the day it was cancelled (updatedAt, frozen after).
+      `SELECT COUNT(CASE WHEN s.status = 'DELIVERED' THEN 1 END) AS n,
+              COALESCE(SUM(CASE WHEN s.status = 'DELIVERED' THEN s.finalCost
+                ELSE (SELECT COALESCE(SUM(p.amount), 0) FROM "ServicePayment" p
+                       WHERE p.serviceOrderId = s.id) END), 0) AS revenue,
+              COALESCE(SUM(s.partsCost), 0) AS partsCost
+         FROM "ServiceOrder" s
+        WHERE (s.status = 'DELIVERED' AND date(s.deliveredDate) BETWEEN ? AND ?)
+           OR (s.status = 'CANCELLED' AND date(s.updatedAt) BETWEEN ? AND ?)`,
     )
-    .get(range.from, range.to) as { n: number; revenue: number; partsCost: number };
+    .get(range.from, range.to, range.from, range.to) as { n: number; revenue: number; partsCost: number };
 
   const outstanding = (
     db

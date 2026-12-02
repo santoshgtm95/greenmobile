@@ -129,9 +129,9 @@ export function serviceReport(range: DayRange, db: Db = getDatabase()): ServiceR
               s.finalCost - s.partsCost AS grossProfit,
               COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p
                          WHERE p.serviceOrderId = s.id), 0) AS amountPaid,
-              MAX(0, s.finalCost -
+              CASE WHEN s.status = 'CANCELLED' THEN 0 ELSE MAX(0, s.finalCost -
                   COALESCE((SELECT SUM(p.amount) FROM "ServicePayment" p
-                             WHERE p.serviceOrderId = s.id), 0)) AS balance
+                             WHERE p.serviceOrderId = s.id), 0)) END AS balance
          FROM "ServiceOrder" s
         WHERE s.receivedDay BETWEEN ? AND ?
         ORDER BY s.receivedDate DESC`,
