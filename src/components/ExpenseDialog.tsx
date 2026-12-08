@@ -44,6 +44,7 @@ export default function ExpenseDialog({
     amount: expense?.amount ?? bill?.amount ?? 0,
     paymentMethod: (expense?.paymentMethod as PaymentMethod) ?? 'CASH',
     shopAccountId: expense?.shopAccountId ?? '',
+    bankCharges: expense?.bankCharges ?? 0,
     referenceNumber: expense?.referenceNumber ?? '',
     notes: expense?.notes ?? '',
   });
@@ -62,6 +63,7 @@ export default function ExpenseDialog({
         amount: form.amount,
         paymentMethod: form.paymentMethod,
         shopAccountId: isBank ? form.shopAccountId : undefined,
+        bankCharges: isBank ? form.bankCharges : undefined,
         referenceNumber: form.referenceNumber.trim() || undefined,
         notes: form.notes.trim() || undefined,
       };
@@ -88,7 +90,8 @@ export default function ExpenseDialog({
     expense !== null &&
     (expense.paymentMethod !== 'CASH') === isBank &&
     (!isBank || expense.shopAccountId === form.shopAccountId);
-  const spend = samePlace ? form.amount - expense.amount : form.amount;
+  const charges = isBank ? form.bankCharges : 0;
+  const spend = samePlace ? form.amount + charges - expense.amount - expense.bankCharges : form.amount + charges;
 
   return (
     <MovementDialog
@@ -155,6 +158,14 @@ export default function ExpenseDialog({
               error={Boolean(fieldErrors.amount)}
               helperText={fieldErrors.amount}
             />
+            {isBank && (
+              <MoneyField
+                label="Bank charges"
+                value={form.bankCharges}
+                onChange={(v) => set('bankCharges', v)}
+                helperText="Taken by the bank"
+              />
+            )}
 
             <TextField
               select

@@ -472,6 +472,8 @@ model Expense {
   paymentMethod   String
   /// The shop account the money went through; null = cash in hand.
   shopAccountId     String?
+  /// Bank charges taken on top of the amount (minor units).
+  bankCharges       Int      @default(0)
   /// True once recording it moved money (everything since the upgrade).
   moneyLinked       Boolean  @default(false)
   referenceNumber String?
@@ -1058,6 +1060,8 @@ model SupplierPayment {
   amount        Int
   /// Null: cash in hand.
   shopAccountId String?
+  /// Bank charges taken on top of the amount (minor units).
+  bankCharges   Int     @default(0)
   paidAt        String
   paidDay       String
   notes         String?

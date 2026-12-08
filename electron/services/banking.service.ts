@@ -115,6 +115,9 @@ export interface BankAccountRow {
   canDelete: boolean;
 }
 
+/** Account-history source of bank charges on a new product's opening stock; the totals SQL sums entries with this exact text. */
+export const PRODUCT_PURCHASE_CHARGES = 'Product purchase charges';
+
 /** Movements against an account, ignoring deleted ones. */
 const BANK_ACCOUNT_USE_COUNT = `
   (SELECT COUNT(*) FROM "BankTransaction" t
@@ -2140,6 +2143,10 @@ export function dailyPositionHistory(range: DayRangeInput, db: Db = getDatabase(
               (SELECT COALESCE(SUM(otherFees), 0) FROM "BankTransaction" WHERE isDeleted = 0 AND transactionDay = d.day)
                 + (SELECT COALESCE(SUM(bankCharges), 0) FROM "ShopAdvance" WHERE isDeleted = 0 AND advanceDay = d.day)
                 + (SELECT COALESCE(SUM(bankCharges), 0) FROM "InternalTransfer" WHERE isDeleted = 0 AND transferDay = d.day)
+                + (SELECT COALESCE(SUM(bankCharges), 0) FROM "SupplierPayment" WHERE paidDay = d.day)
+                + (SELECT COALESCE(SUM(bankCharges), 0) FROM "Expense" WHERE isDeleted = 0 AND expenseDay = d.day)
+                + (SELECT COALESCE(-SUM(amount), 0) FROM "ShopAccountEntry"
+                    WHERE source = 'Product purchase charges' AND entryDay = d.day)
                 AS bankCharges,
               -- Net of refunds, each on its own day, as in the Banking sales list.
               (SELECT COALESCE(SUM(grandTotal), 0) FROM "Sale" WHERE status <> 'CANCELLED' AND saleDay = d.day)
@@ -2735,12 +2742,18 @@ export function bankingOverview(
                                AND settlementDay BETWEEN ? AND ?), 0)
                 AS feePaid,
               -- Flat bank charges the shop paid, wherever they were recorded:
-              -- transactions and customer advances, shop advances, internal transfers.
+              -- transactions and customer advances, shop advances, internal transfers, supplier payments, expenses.
               COALESCE(SUM(otherFees), 0)
                 + COALESCE((SELECT SUM(bankCharges) FROM "ShopAdvance"
                              WHERE isDeleted = 0 AND advanceDay BETWEEN ? AND ?), 0)
                 + COALESCE((SELECT SUM(bankCharges) FROM "InternalTransfer"
                              WHERE isDeleted = 0 AND transferDay BETWEEN ? AND ?), 0)
+                + COALESCE((SELECT SUM(bankCharges) FROM "SupplierPayment"
+                             WHERE paidDay BETWEEN ? AND ?), 0)
+                + COALESCE((SELECT SUM(bankCharges) FROM "Expense"
+                             WHERE isDeleted = 0 AND expenseDay BETWEEN ? AND ?), 0)
+                - COALESCE((SELECT SUM(amount) FROM "ShopAccountEntry"
+                             WHERE source = 'Product purchase charges' AND entryDay BETWEEN ? AND ?), 0)
                 AS bankCharges
          FROM "BankTransaction"
         WHERE isDeleted = 0 AND transactionDay BETWEEN ? AND ?`,
@@ -2748,7 +2761,8 @@ export function bankingOverview(
     .get(
       range.from, range.to, range.from, range.to,
       range.from, range.to, range.from, range.to,
-      range.from, range.to,
+      range.from, range.to, range.from, range.to,
+      range.from, range.to, range.from, range.to,
     ) as {
     count: number;
     received: number;

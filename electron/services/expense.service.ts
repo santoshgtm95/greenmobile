@@ -37,6 +37,7 @@ export interface ExpenseRow {
   paymentMethod: PaymentMethod;
   /** The shop account it was paid from; null = cash in hand. */
   shopAccountId: string | null;
+  bankCharges: number;
   /** 1 when recording it took the money out (everything since the upgrade). */
   moneyLinked: number;
   referenceNumber: string | null;
@@ -49,7 +50,7 @@ export interface ExpenseRow {
 
 const EXPENSE_SELECT = `
   SELECT e.id, e.expenseNumber, e.categoryId, c.name AS categoryName, e.expenseDate, e.expenseDay,
-         e.description, e.amount, e.paymentMethod, e.shopAccountId, e.moneyLinked,
+         e.description, e.amount, e.paymentMethod, e.shopAccountId, e.bankCharges, e.moneyLinked,
          e.referenceNumber, e.notes, e.isDeleted,
          e.createdBy, u.fullName AS createdByName, e.createdAt
     FROM "Expense" e
@@ -130,12 +131,13 @@ export function createExpense(
     const expenseDay = input.expenseDay;
     const expenseDate = businessDayToInstant(expenseDay, now);
     const shopAccountId = paidFrom(input);
+    const bankCharges = chargesOf(input, shopAccountId);
 
     db.prepare(
       `INSERT INTO "Expense" (id, expenseNumber, categoryId, expenseDate, expenseDay, description,
-         amount, paymentMethod, shopAccountId, moneyLinked, referenceNumber, notes, isDeleted,
+         amount, paymentMethod, shopAccountId, bankCharges, moneyLinked, referenceNumber, notes, isDeleted,
          createdBy, createdAt, updatedAt, recurringBillId)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?,
                (SELECT id FROM "RecurringBill" WHERE id = ?))`,
     ).run(
       id,
@@ -147,6 +149,7 @@ export function createExpense(
       input.amount,
       input.paymentMethod,
       shopAccountId,
+      bankCharges,
       input.referenceNumber ?? null,
       input.notes ?? null,
       actor.id,
@@ -167,11 +170,7 @@ export function createExpense(
       db,
     );
 
-    moveMoney(
-      { shopAccountId, amount: -input.amount, source: 'Expense', reference: number, notes: input.description },
-      actor,
-      db,
-    );
+    takeMoney(shopAccountId, input.amount, bankCharges, number, input.description, actor, db);
 
     return getExpense(id, db);
   }, db);
@@ -191,17 +190,19 @@ export function updateExpense(
     const now = nowInstant();
     const expenseDate = businessDayToInstant(input.expenseDay, before.expenseDate);
     const shopAccountId = paidFrom(input);
+    // Before the upgrade an expense took no money, so it cannot have taken charges either.
+    const bankCharges = before.moneyLinked ? chargesOf(input, shopAccountId) : 0;
 
-    // A changed amount or payer: put the old money back, then take the new.
+    // A changed amount, charges or payer: put the old money back, then take the new.
     // Expenses from before the upgrade never took any, so they are left alone.
     if (
       before.moneyLinked &&
-      (before.amount !== input.amount || before.shopAccountId !== shopAccountId)
+      (before.amount !== input.amount || before.bankCharges !== bankCharges || before.shopAccountId !== shopAccountId)
     ) {
       moveMoney(
         {
           shopAccountId: before.shopAccountId,
-          amount: before.amount,
+          amount: before.amount + before.bankCharges,
           source: 'Reversal',
           reference: before.expenseNumber,
           notes: 'Expense edited',
@@ -210,17 +211,13 @@ export function updateExpense(
         actor,
         db,
       );
-      moveMoney(
-        { shopAccountId, amount: -input.amount, source: 'Expense', reference: before.expenseNumber, notes: input.description },
-        actor,
-        db,
-      );
+      takeMoney(shopAccountId, input.amount, bankCharges, before.expenseNumber, input.description, actor, db);
     }
 
     db.prepare(
       `UPDATE "Expense"
           SET categoryId = ?, expenseDate = ?, expenseDay = ?, description = ?, amount = ?,
-              paymentMethod = ?, shopAccountId = ?, referenceNumber = ?, notes = ?, updatedAt = ?
+              paymentMethod = ?, shopAccountId = ?, bankCharges = ?, referenceNumber = ?, notes = ?, updatedAt = ?
         WHERE id = ?`,
     ).run(
       input.categoryId,
@@ -230,6 +227,7 @@ export function updateExpense(
       input.amount,
       input.paymentMethod,
       shopAccountId,
+      bankCharges,
       input.referenceNumber ?? null,
       input.notes ?? null,
       now,
@@ -273,7 +271,7 @@ export function deleteExpense(
       moveMoney(
         {
           shopAccountId: before.shopAccountId,
-          amount: before.amount,
+          amount: before.amount + before.bankCharges,
           source: 'Reversal',
           reference: before.expenseNumber,
           notes: `Expense deleted — ${reason}`,
@@ -301,6 +299,29 @@ export function deleteExpense(
 /** Cash comes out of cash in hand; anything else out of the chosen shop account. */
 function paidFrom(input: { paymentMethod: PaymentMethod; shopAccountId?: string }): string | null {
   return input.paymentMethod === 'CASH' ? null : (input.shopAccountId ?? null);
+}
+
+/** Cash has no bank to charge. */
+function chargesOf(input: { bankCharges?: number }, shopAccountId: string | null): number {
+  return shopAccountId ? (input.bankCharges ?? 0) : 0;
+}
+
+/** The expense, then its bank charges as their own line in the account history. */
+function takeMoney(
+  shopAccountId: string | null,
+  amount: number,
+  bankCharges: number,
+  reference: string,
+  description: string,
+  actor: SessionUser,
+  db: Db,
+): void {
+  moveMoney({ shopAccountId, amount: -amount, source: 'Expense', reference, notes: description }, actor, db);
+  moveMoney(
+    { shopAccountId, amount: -bankCharges, source: 'Bank charges', reference, notes: `Expense · ${description}` },
+    actor,
+    db,
+  );
 }
 
 /**

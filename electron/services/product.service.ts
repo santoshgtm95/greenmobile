@@ -12,6 +12,7 @@ import { nowInstant, addMonthsInstant } from '../../shared/datetime';
 import { errors } from '../../shared/errors';
 import { generateEan13Candidate } from '../../shared/barcode';
 import { moveMoney } from './money.service';
+import { PRODUCT_PURCHASE_CHARGES } from './banking.service';
 import { addMoney, multiplyMoney } from '../../shared/money';
 import { recordAudit } from './audit.service';
 import { applyStockMovement } from './inventory.service';
@@ -336,6 +337,20 @@ export function createProduct(
       actor,
       db,
     );
+    // Cash has no bank to charge. Banking totals find these by source.
+    if (input.purchaseShopAccountId && purchaseCost > 0) {
+      moveMoney(
+        {
+          shopAccountId: input.purchaseShopAccountId,
+          amount: -(input.purchaseBankCharges ?? 0),
+          source: PRODUCT_PURCHASE_CHARGES,
+          reference: input.sku,
+          notes: input.name,
+        },
+        actor,
+        db,
+      );
+    }
 
     recordAudit(
       {

@@ -270,6 +270,11 @@ export default function PurchaseInvoiceDetailDialog({
                     <TableCell>{formatInstant(p.paidAt)}</TableCell>
                     <TableCell align="right" sx={{ color: p.amount < 0 ? 'success.main' : undefined, fontWeight: 600 }}>
                       {p.amount < 0 ? `Refund +${money(-p.amount)}` : `−${money(p.amount)}`}
+                      {p.bankCharges > 0 && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          + {money(p.bankCharges)} bank charges
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>{p.accountLabel ?? 'Cash in hand'}</TableCell>
                     <TableCell>{p.notes}</TableCell>
@@ -372,7 +377,7 @@ export default function PurchaseInvoiceDetailDialog({
           message={
             deletingPayment.amount < 0
               ? `${money(-deletingPayment.amount)} goes back out of ${deletingPayment.accountLabel ?? 'cash in hand'}.`
-              : `${money(deletingPayment.amount)} comes back into ${deletingPayment.accountLabel ?? 'cash in hand'}.`
+              : `${money(deletingPayment.amount + deletingPayment.bankCharges)} comes back into ${deletingPayment.accountLabel ?? 'cash in hand'}${deletingPayment.bankCharges ? ', bank charges included' : ''}.`
           }
           onConfirm={(reason) => api.purchases.deletePayment({ id: deletingPayment.id, reason }).then(changed)}
           onClose={() => setDeletingPayment(null)}
@@ -761,6 +766,7 @@ function PayDialog({
   const [amount, setAmount] = useState(invoice.remaining);
   const [isBank, setIsBank] = useState(invoice.paymentMethod === 'BANK');
   const [shopAccountId, setShopAccountId] = useState('');
+  const [bankCharges, setBankCharges] = useState(0);
   const [paidAt, setPaidAt] = useState(nowLocalDateTime());
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -771,6 +777,7 @@ function PayDialog({
         invoiceId: invoice.id,
         amount,
         shopAccountId: isBank ? shopAccountId : undefined,
+        bankCharges: isBank ? bankCharges : undefined,
         paidAt,
         notes: notes.trim() || undefined,
       }),
@@ -804,13 +811,16 @@ function PayDialog({
               error={amount > invoice.remaining}
               helperText={`Remaining ${money(invoice.remaining)}`}
             />
+            {isBank && (
+              <MoneyField label="Bank charges" value={bankCharges} onChange={setBankCharges} helperText="Taken by the bank" />
+            )}
             <ToggleButtonGroup exclusive value={isBank ? 'BANK' : 'CASH'} onChange={(_e, v) => v && setIsBank(v === 'BANK')} sx={{ height: 40 }}>
               <ToggleButton value="CASH">Cash</ToggleButton>
               <ToggleButton value="BANK">Bank</ToggleButton>
             </ToggleButtonGroup>
           </Stack>
           {isBank ? (
-            <ShopAccountSelect label="Paid from account" value={shopAccountId} onChange={setShopAccountId} spend={amount} />
+            <ShopAccountSelect label="Paid from account" value={shopAccountId} onChange={setShopAccountId} spend={amount + bankCharges} />
           ) : (
             <CashInHandBox spend={amount} />
           )}

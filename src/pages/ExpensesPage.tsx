@@ -415,6 +415,11 @@ export default function ExpensesPage() {
                     sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}
                   >
                     {money(expense.amount)}
+                    {expense.bankCharges > 0 && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 400 }}>
+                        + {money(expense.bankCharges)} bank charges
+                      </Typography>
+                    )}
                   </TableCell>
                   <TableCell>
                     {PAYMENT_METHOD_LABELS[expense.paymentMethod as PaymentMethod] ??

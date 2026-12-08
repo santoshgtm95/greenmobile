@@ -187,6 +187,7 @@ export interface PurchaseInvoiceItemRow {
 export interface SupplierPaymentRow {
   id: string;
   amount: number;
+  bankCharges: number;
   shopAccountId: string | null;
   accountLabel: string | null;
   paidAt: string;
@@ -272,7 +273,7 @@ export function getPurchaseInvoice(id: string, db: Db = getDatabase()): Purchase
 
   const payments = db
     .prepare(
-      `SELECT sp.id, sp.amount, sp.shopAccountId,
+      `SELECT sp.id, sp.amount, sp.bankCharges, sp.shopAccountId,
               CASE WHEN sa.id IS NULL THEN NULL ELSE b.name || ' · ' || sa.accountNumber END AS accountLabel,
               sp.paidAt, sp.notes, u.fullName AS createdByName
          FROM "SupplierPayment" sp
@@ -796,6 +797,8 @@ export function paySupplier(input: PaySupplierInput, actor: SessionUser, db: Db 
     if (input.amount > invoice.remaining) {
       throw errors.validation('That is more than is still owed on this invoice.', { amount: 'More than remaining' });
     }
+    // Cash has no bank to charge.
+    const bankCharges = input.shopAccountId ? (input.bankCharges ?? 0) : 0;
     insertPayment(
       invoice.id,
       input.amount,
@@ -805,6 +808,7 @@ export function paySupplier(input: PaySupplierInput, actor: SessionUser, db: Db 
       input.notes ?? null,
       actor,
       db,
+      bankCharges,
     );
     moveMoney(
       {
@@ -813,6 +817,17 @@ export function paySupplier(input: PaySupplierInput, actor: SessionUser, db: Db 
         source: 'Supplier payment',
         reference: invoice.invoiceNo,
         notes: invoice.supplierName,
+      },
+      actor,
+      db,
+    );
+    moveMoney(
+      {
+        shopAccountId: input.shopAccountId,
+        amount: -bankCharges,
+        source: 'Bank charges',
+        reference: invoice.invoiceNo,
+        notes: `Supplier payment · ${invoice.supplierName}`,
       },
       actor,
       db,
@@ -892,16 +907,24 @@ export function deletePurchaseItem(itemId: string, reason: string, actor: Sessio
 export function deleteSupplierPayment(paymentId: string, reason: string, actor: SessionUser, db: Db = getDatabase()): PurchaseInvoiceDetail {
   return transaction(() => {
     const payment = db.prepare(`SELECT * FROM "SupplierPayment" WHERE id = ?`).get(paymentId) as
-      | { id: string; invoiceId: string; amount: number; shopAccountId: string | null; paidAt: string; notes: string | null }
+      | {
+          id: string;
+          invoiceId: string;
+          amount: number;
+          bankCharges: number;
+          shopAccountId: string | null;
+          paidAt: string;
+          notes: string | null;
+        }
       | undefined;
     if (!payment) throw errors.notFound('payment');
     const invoice = activeInvoice(payment.invoiceId, db);
     db.prepare(`DELETE FROM "SupplierPayment" WHERE id = ?`).run(paymentId);
-    // A payment (positive) comes back in; a refund received (negative) goes back out.
+    // A payment (positive) comes back in, with its bank charges; a refund received (negative) goes back out.
     moveMoney(
       {
         shopAccountId: payment.shopAccountId,
-        amount: payment.amount,
+        amount: payment.amount + payment.bankCharges,
         source: 'Reversal',
         reference: invoice.invoiceNo,
         notes: `${payment.amount > 0 ? 'Supplier payment' : 'Supplier refund'} deleted — ${reason}`,
@@ -934,9 +957,10 @@ function insertPayment(
   notes: string | null,
   actor: SessionUser,
   db: Db,
+  bankCharges = 0,
 ): void {
   db.prepare(
-    `INSERT INTO "SupplierPayment" (id, invoiceId, amount, shopAccountId, paidAt, paidDay, notes, createdBy, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(newId(), invoiceId, amount, shopAccountId, paidAt, paidDay, notes, actor.id, nowInstant());
+    `INSERT INTO "SupplierPayment" (id, invoiceId, amount, bankCharges, shopAccountId, paidAt, paidDay, notes, createdBy, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(newId(), invoiceId, amount, bankCharges, shopAccountId, paidAt, paidDay, notes, actor.id, nowInstant());
 }

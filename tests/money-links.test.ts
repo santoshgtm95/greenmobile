@@ -30,6 +30,8 @@ import { cancelSale, createSale, refundSale } from '../electron/services/sale.se
 import { addServiceItem, addServicePayment, changeServiceStatus, createServiceOrder, removeServiceItem, serviceSummary } from '../electron/services/service.service';
 import { serviceReport } from '../electron/services/report-builder.service';
 import { listDues } from '../electron/services/customer.service';
+import { createPurchaseInvoice, deleteSupplierPayment, paySupplier, saveSupplier } from '../electron/services/purchase.service';
+import { bankingOverview } from '../electron/services/banking.service';
 import { businessDay } from '../shared/datetime';
 import { zCreateExpense, zSalePayment, type FirstRunSetupInput } from '../shared/validation';
 
@@ -105,6 +107,80 @@ function product(stock: number, purchaseShopAccountId?: string) {
     ctx.db,
   );
 }
+
+describe('supplier payment bank charges', () => {
+  it('come out of the account on top of the amount, count as bank charges, and go back on delete', () => {
+    const supplier = saveSupplier({ name: 'Acme', address: undefined, phone: undefined, isActive: true }, actor, ctx.db);
+    let invoice = createPurchaseInvoice(
+      {
+        invoiceNo: 'INV-BC',
+        supplierId: supplier.id,
+        invoiceAt: '2026-11-13T10:00',
+        paymentMethod: 'COD',
+        discount: 0,
+        items: [{ productId: product(0).id, freeQty: 0, quantity: 10, unitCost: 1_000 }],
+      },
+      actor,
+      ctx.db,
+    );
+    invoice = paySupplier(
+      { invoiceId: invoice.id, amount: 4_000, shopAccountId: shopAccount, bankCharges: 300, paidAt: '2026-11-13T12:00' },
+      actor,
+      ctx.db,
+    );
+    expect(invoice.paid).toBe(4_000);
+    expect(invoice.payments[0].bankCharges).toBe(300);
+    expect(bank()).toBe(-4_300);
+    const range = { from: '2026-11-13', to: '2026-11-13' };
+    expect(bankingOverview(range, ctx.db).totals.bankCharges).toBe(300);
+
+    // Cash has no bank charges.
+    const before = cash();
+    invoice = paySupplier({ invoiceId: invoice.id, amount: 1_000, bankCharges: 300, paidAt: '2026-11-13T12:00' }, actor, ctx.db);
+    expect(cash()).toBe(before - 1_000);
+
+    invoice = deleteSupplierPayment(invoice.payments.find((p) => p.bankCharges)!.id, 'Wrong', actor, ctx.db);
+    expect(bank()).toBe(0);
+    expect(bankingOverview(range, ctx.db).totals.bankCharges).toBe(0);
+  });
+});
+
+describe('new product bank charges', () => {
+  it('come out of the account on top of the opening stock cost and count as bank charges', () => {
+    const day = businessDay();
+    const p = product(2, shopAccount);
+    expect(bank()).toBe(-16_000);
+    createProduct({ ...p, sku: 'SKU-BC', barcode: undefined, categoryId: undefined, brandId: undefined, description: undefined,
+      initialStock: 2, serials: undefined, purchaseShopAccountId: shopAccount, purchaseBankCharges: 250 }, actor, ctx.db);
+    expect(bank()).toBe(-32_250);
+    expect(bankingOverview({ from: day, to: day }, ctx.db).totals.bankCharges).toBe(250);
+  });
+});
+
+describe('expense bank charges', () => {
+  it('come out on top of the amount, follow edits, count as bank charges, and go back on delete', () => {
+    const day = businessDay();
+    const range = { from: day, to: day };
+    const base = { categoryId: rent, expenseDay: day, description: 'Rent', paymentMethod: 'BANK_TRANSFER' as const };
+    const expense = createExpense({ ...base, amount: 5_000, shopAccountId: shopAccount, bankCharges: 200 }, actor, ctx.db);
+    expect(expense.bankCharges).toBe(200);
+    expect(bank()).toBe(-5_200);
+    expect(bankingOverview(range, ctx.db).totals.bankCharges).toBe(200);
+
+    updateExpense({ ...base, id: expense.id, amount: 5_000, shopAccountId: shopAccount, bankCharges: 500 }, actor, ctx.db);
+    expect(bank()).toBe(-5_500);
+
+    // Switched to cash: the charges go away.
+    updateExpense({ ...base, id: expense.id, amount: 5_000, paymentMethod: 'CASH', bankCharges: 500 }, actor, ctx.db);
+    expect(bank()).toBe(0);
+    expect(bankingOverview(range, ctx.db).totals.bankCharges).toBe(0);
+
+    updateExpense({ ...base, id: expense.id, amount: 5_000, shopAccountId: shopAccount, bankCharges: 100 }, actor, ctx.db);
+    deleteExpense(expense.id, 'Wrong', actor, ctx.db);
+    expect(bank()).toBe(0);
+    expect(bankingOverview(range, ctx.db).totals.bankCharges).toBe(0);
+  });
+});
 
 describe('expenses', () => {
   it('cash comes out of cash in hand, bank out of the chosen account', () => {

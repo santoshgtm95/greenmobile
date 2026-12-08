@@ -71,6 +71,7 @@ export default function ProductDialog({
     // Who pays for the opening stock: cash in hand or a shop account.
     paidBy: 'CASH' as 'CASH' | 'BANK',
     purchaseShopAccountId: '',
+    purchaseBankCharges: 0,
   });
   // The colours it comes in; quantities are typed only without IMEI tracking.
   const [colors, setColors] = useState(product?.colors.map((c) => ({ ...c })) ?? []);
@@ -154,6 +155,7 @@ export default function ProductDialog({
         serials: form.isSerialized && serials.length > 0 ? serials : undefined,
         purchaseShopAccountId:
           paysForStock && form.paidBy === 'BANK' ? form.purchaseShopAccountId : undefined,
+        purchaseBankCharges: paysForStock && form.paidBy === 'BANK' ? form.purchaseBankCharges : undefined,
       });
     },
     onSuccess: onSaved,
@@ -373,13 +375,22 @@ export default function ProductDialog({
                 <MenuItem value="BANK">Bank</MenuItem>
               </TextField>
               {form.paidBy === 'BANK' ? (
-                <ShopAccountSelect
-                  label="Paid from account"
-                  value={form.purchaseShopAccountId}
-                  onChange={(id) => set('purchaseShopAccountId', id)}
-                  spend={stockCost}
-                  sx={{ flex: 1 }}
-                />
+                <>
+                  <MoneyField
+                    label="Bank charges"
+                    value={form.purchaseBankCharges}
+                    onChange={(v) => set('purchaseBankCharges', v)}
+                    helperText="Taken by the bank"
+                    sx={{ maxWidth: 160 }}
+                  />
+                  <ShopAccountSelect
+                    label="Paid from account"
+                    value={form.purchaseShopAccountId}
+                    onChange={(id) => set('purchaseShopAccountId', id)}
+                    spend={stockCost + form.purchaseBankCharges}
+                    sx={{ flex: 1 }}
+                  />
+                </>
               ) : (
                 <Box sx={{ flex: 1 }}>
                   <CashInHandBox spend={stockCost} />

@@ -413,6 +413,8 @@ export interface Expense {
   paymentMethod: string;
   /** The shop account it was paid from; null = cash in hand. */
   shopAccountId: string | null;
+  /** Bank charges taken on top of the amount. */
+  bankCharges: number;
   referenceNumber: string | null;
   notes: string | null;
   isDeleted: SqliteBool;
@@ -1158,6 +1160,8 @@ export interface SupplierPayment {
   id: string;
   /** Positive: paid to the supplier. Negative: refunded by them. */
   amount: number;
+  /** Bank charges taken on top of the amount. */
+  bankCharges: number;
   shopAccountId: string | null;
   accountLabel: string | null;
   paidAt: string;

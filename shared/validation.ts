@@ -358,6 +358,8 @@ export const zCreateProduct = z.object({
   serials: z.array(zSerialEntry).max(500).optional(),
   /** Who paid for the opening stock: a shop account, or cash in hand when omitted. */
   purchaseShopAccountId: zId.optional(),
+  /** Taken by the bank on top of the stock cost; only when paid from an account. */
+  purchaseBankCharges: zMinor.optional(),
 });
 
 export const zUpdateProduct = z.object({
@@ -566,6 +568,8 @@ const expenseFields = {
   paymentMethod: zPaymentMethod,
   /** Paid by bank: the shop account it came out of. Cash: cash in hand. */
   shopAccountId: zId.optional(),
+  /** Taken by the bank on top of the amount; only when paid from an account. */
+  bankCharges: zMinor.optional(),
   referenceNumber: zShortText,
   notes: zOptionalText,
 };
@@ -715,6 +719,8 @@ export const zPaySupplier = z.object({
   amount: zMinor.refine((v) => v > 0, 'Amount must be more than zero'),
   /** None = paid from cash in hand. */
   shopAccountId: zId.optional(),
+  /** Taken by the bank on top of the amount; only when paying from an account. */
+  bankCharges: zMinor.optional(),
   paidAt: zLocalDateTime,
   notes: zOptionalText,
 });
