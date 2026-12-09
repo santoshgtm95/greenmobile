@@ -95,6 +95,21 @@ export default function ShopAdvanceDetailDialog({
     ...settlements.map((s) => ({ kind: 'received' as const, s, date: s.settlementDate })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 
+  // Running balance still owed after each live row, added up oldest first.
+  const balances = new Map<string, number>();
+  let balance = 0;
+  for (const row of [...rows].reverse()) {
+    const r = row.kind === 'given' ? row.p : row.s;
+    if (r.isDeleted) continue;
+    balance += row.kind === 'given' ? r.amount : -r.amount;
+    balances.set(r.id, balance);
+  }
+  const balanceCell = (id: string) => (
+    <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+      {balances.has(id) ? money(balances.get(id)!) : '—'}
+    </TableCell>
+  );
+
   const paymentRow = (p: ShopAdvancePayment) => (
     <TableRow key={p.id} sx={p.isDeleted ? deletedRowSx : undefined}>
       <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.createdByName ?? '—'}</TableCell>
@@ -122,6 +137,7 @@ export default function ShopAdvanceDetailDialog({
       <TableCell align="right" sx={{ fontWeight: 700, color: 'error.main', whiteSpace: 'nowrap' }}>
         {money(p.amount)}
       </TableCell>
+      {balanceCell(p.id)}
       <TableCell align="right" sx={{ whiteSpace: 'nowrap', color: p.bankCharges ? 'text.secondary' : 'text.disabled' }}>
         {p.bankCharges > 0 ? `${money(p.bankCharges)} bank charges` : '—'}
       </TableCell>
@@ -170,6 +186,7 @@ export default function ShopAdvanceDetailDialog({
       <TableCell align="right" sx={{ fontWeight: 700, color: 'success.main', whiteSpace: 'nowrap' }}>
         {money(s.amount)}
       </TableCell>
+      {balanceCell(s.id)}
       <TableCell align="right" sx={{ whiteSpace: 'nowrap', color: s.feeAmount ? 'text.secondary' : 'text.disabled' }}>
         {s.feeAmount > 0 ? (
           <>
@@ -396,6 +413,7 @@ export default function ShopAdvanceDetailDialog({
                           <TableCell>Received into</TableCell>
                           <TableCell>Cash / Bank</TableCell>
                           <TableCell align="right">Amount</TableCell>
+                          <TableCell align="right">Balance</TableCell>
                           <TableCell align="right">Fee</TableCell>
                           <TableCell sx={{ minWidth: 160 }}>Notes</TableCell>
                           {canDelete && <TableCell align="right">Actions</TableCell>}

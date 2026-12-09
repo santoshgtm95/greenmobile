@@ -249,6 +249,14 @@ function MovementTable({
   money: (minor: number) => string;
   onDelete?: (movement: BankTransaction) => void;
 }) {
+  // Running balance after each live row, added up oldest first (rows come newest first).
+  const balances = new Map<string, number>();
+  let balance = 0;
+  for (const { m, out } of [...rows].reverse()) {
+    if (m.isDeleted === 1) continue;
+    balance += out ? -m.amount : m.amount;
+    balances.set(m.id, balance);
+  }
   return (
     <TableContainer component={Paper} sx={[historyTableSx, { overflowX: 'auto' }]}>
       <Table size="small">
@@ -262,6 +270,7 @@ function MovementTable({
             <TableCell>Received into</TableCell>
             <TableCell>Cash / Bank</TableCell>
             <TableCell align="right">Amount</TableCell>
+            <TableCell align="right">Balance</TableCell>
             <TableCell align="right">Fee</TableCell>
             <TableCell sx={{ minWidth: 160 }}>Notes</TableCell>
             {onDelete && <TableCell />}
@@ -314,6 +323,9 @@ function MovementTable({
                     sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700, color: tone, whiteSpace: 'nowrap' }}
                   >
                     {money(m.amount)}
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                    {balances.has(m.id) ? money(balances.get(m.id)!) : '—'}
                   </TableCell>
                   <TableCell
                     align="right"
