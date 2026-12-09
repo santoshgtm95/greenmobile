@@ -280,6 +280,36 @@ describe('purchase invoices', () => {
     expect(() => createPurchaseInvoice({ ...input, discount: 10001 }, actor, ctx.db)).toThrow(AppError);
   });
 
+  it('takes an agreed amount now and the products later, even after some arrived', () => {
+    const supplier = saveSupplier({ name: 'Acme', address: undefined, phone: undefined, isActive: true }, actor, ctx.db);
+    const cable = product('CBL');
+    const head = { supplierId: supplier.id, invoiceAt: '2026-11-13T10:00', paymentMethod: 'COD' as const, discount: 1000 };
+    const line = (quantity: number) => ({ productId: cable.id, quantity, freeQty: 0, unitCost: 1000 });
+
+    expect(() => createPurchaseInvoice({ ...head, items: [] }, actor, ctx.db)).toThrow();
+    let invoice = createPurchaseInvoice({ ...head, agreedSubtotal: 10000, items: [] }, actor, ctx.db);
+    expect(invoice).toMatchObject({ subtotal: 10000, linesTotal: 0, total: 9000, remaining: 9000 });
+    expect(listPurchaseInvoices({ status: 'WAITING', page: 0, pageSize: 50 }, ctx.db).total).toBe(1);
+    invoice = paySupplier({ invoiceId: invoice.id, amount: 9000, paidAt: '2026-11-13T11:00' }, actor, ctx.db);
+    expect(invoice.remaining).toBe(0);
+
+    // Products added in two goes, the first arriving in between.
+    const edit = { id: invoice.id, invoiceNo: invoice.invoiceNo, ...head, agreedSubtotal: 10000 };
+    invoice = updatePurchaseInvoice({ ...edit, items: [line(4)] }, actor, ctx.db);
+    invoice = receivePurchaseItems({ invoiceId: invoice.id, items: [{ itemId: invoice.items[0].id, quantity: 4 }] }, actor, ctx.db);
+    invoice = updatePurchaseInvoice({ ...edit, items: [line(4), line(6)] }, actor, ctx.db);
+    expect(invoice).toMatchObject({ linesTotal: 10000, subtotal: 10000, remaining: 0, pendingQty: 6 });
+    expect(invoice.items.map((i) => i.quantity)).toEqual([4, 6]);
+
+    // A refunded unit comes off the agreed amount.
+    invoice = returnPurchaseItem(
+      { itemId: invoice.items[0].id, quantity: 1, outcome: 'REFUND', arrived: true, reason: 'Broken', refundAmount: 0 },
+      actor,
+      ctx.db,
+    );
+    expect(invoice).toMatchObject({ subtotal: 9000, total: 8000, remaining: -1000 });
+  });
+
   it('orders a colour on a line and adds the delivered units to it', () => {
     const supplier = saveSupplier({ name: 'Acme', address: undefined, phone: undefined, isActive: true }, actor, ctx.db);
     const case_ = createProduct(

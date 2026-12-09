@@ -848,6 +848,7 @@ describe('database security', () => {
       'CUSTOMER_SELECT',
       'EXPENSE_SELECT',
       'INVOICE_FIGURES',
+      'SUBTOTAL',
       'SERVICE_SELECT',
       'BANK_TRANSACTION_SELECT',
       'BANK_ADVANCE_SELECT',

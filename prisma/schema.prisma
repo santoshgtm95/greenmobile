@@ -1007,6 +1007,8 @@ model PurchaseInvoice {
   remark        String?
   /// Minor units, taken off the sum of the lines.
   discount      Int     @default(0)
+  /// Minor units agreed before the products are entered; null = the sum of the lines.
+  agreedSubtotal Int?
   isDeleted     Boolean @default(false)
   createdBy     String
   createdAt     String

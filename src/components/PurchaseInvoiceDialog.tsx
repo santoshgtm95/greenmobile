@@ -111,7 +111,7 @@ export default function PurchaseInvoiceDialog({
   const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod>(invoice?.paymentMethod ?? 'COD');
   const [remark, setRemark] = useState(invoice?.remark ?? '');
   const [lines, setLines] = useState<Line[]>(
-    invoice
+    invoice?.items.length
       ? invoice.items.map((i) => ({
           key: nextKey++,
           productId: i.productId,
@@ -132,6 +132,9 @@ export default function PurchaseInvoiceDialog({
         }))
       : [emptyLine()],
   );
+  // Lines from before this edit; once something has arrived only lines after them can change.
+  const [firstNewKey] = useState(nextKey);
+  const [agreedSubtotal, setAgreedSubtotal] = useState(invoice?.agreedSubtotal ?? 0);
   const [discount, setDiscount] = useState(invoice?.discount ?? 0);
   // While set, the discount follows the subtotal at this percentage.
   const [discountPct, setDiscountPct] = useState<string | null>(null);
@@ -150,7 +153,8 @@ export default function PurchaseInvoiceDialog({
     setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const filled = lines.filter(isFilled);
-  const subtotal = filled.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
+  const linesTotal = filled.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
+  const subtotal = agreedSubtotal || linesTotal;
   const discountAmount = discountPct !== null ? Math.round((subtotal * (Number(discountPct) || 0)) / 100) : discount;
   const total = subtotal - discountAmount;
 
@@ -163,6 +167,7 @@ export default function PurchaseInvoiceDialog({
         paymentMethod,
         remark: remark.trim() || undefined,
         discount: discountAmount,
+        agreedSubtotal: agreedSubtotal || undefined,
         items: filled.map((l) => {
           const prices = {
             quantity: l.quantity + l.freeQty,
@@ -199,7 +204,7 @@ export default function PurchaseInvoiceDialog({
   const canSave =
     supplierId &&
     invoiceAt &&
-    filled.length > 0 &&
+    (filled.length > 0 || agreedSubtotal > 0) &&
     total >= 0 &&
     !filled.some(needsColor) &&
     filled.every((l) => l.productId || newColorsTotal(l) <= l.quantity + l.freeQty) &&
@@ -285,7 +290,9 @@ export default function PurchaseInvoiceDialog({
           </Stack>
 
           {linesLocked && (
-            <Alert severity="info">Products have arrived on this invoice, so its product lines can no longer change.</Alert>
+            <Alert severity="info">
+              Products have arrived on this invoice, so its product lines can no longer change. New products can still be added.
+            </Alert>
           )}
           <Typography variant="caption" color="text.secondary">
             Pick a product from Stocks or type a new name. A new product is added to Stocks, and an existing one takes
@@ -317,7 +324,7 @@ export default function PurchaseInvoiceDialog({
                   <ProductRow
                     key={line.key}
                     line={line}
-                    locked={linesLocked}
+                    locked={linesLocked && line.key < firstNewKey}
                     canRemove={lines.length > 1}
                     categories={categories.data ?? []}
                     brands={brands.data ?? []}
@@ -327,12 +334,12 @@ export default function PurchaseInvoiceDialog({
                 ))}
                 <TableRow>
                   <TableCell colSpan={10}>
-                    <Button size="small" startIcon={<AddIcon />} disabled={linesLocked} onClick={() => setLines((all) => [...all, emptyLine()])}>
+                    <Button size="small" startIcon={<AddIcon />} onClick={() => setLines((all) => [...all, emptyLine()])}>
                       Add product
                     </Button>
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', pt: 1.5 }}>
-                    {money(subtotal)}
+                    {money(linesTotal)}
                   </TableCell>
                   <TableCell colSpan={2} />
                 </TableRow>
@@ -342,6 +349,17 @@ export default function PurchaseInvoiceDialog({
           {fieldErrors.items && <Alert severity="error">{fieldErrors.items}</Alert>}
 
           <Stack spacing={1} sx={{ alignSelf: 'flex-end', width: 360, maxWidth: '100%' }}>
+            <MoneyField
+              label="Subtotal agreed with supplier"
+              size="small"
+              value={agreedSubtotal}
+              onChange={setAgreedSubtotal}
+              helperText={
+                agreedSubtotal
+                  ? `Products added so far: ${money(linesTotal)}${linesTotal === agreedSubtotal ? ' ✓' : ''}`
+                  : 'Optional: enter it to pay now and add the products later'
+              }
+            />
             <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
               <Typography variant="body2">Subtotal</Typography>
               <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>

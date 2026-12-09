@@ -114,6 +114,9 @@ export default function PurchaseInvoiceDetailDialog({
               {invoice.discount > 0 && (
                 <Chip variant="outlined" label={`Subtotal ${money(invoice.subtotal)} · Discount −${money(invoice.discount)}`} />
               )}
+              {invoice.agreedSubtotal !== null && invoice.linesTotal !== invoice.subtotal && (
+                <Chip color="info" variant="outlined" label={`Products added ${money(invoice.linesTotal)} of ${money(invoice.subtotal)}`} />
+              )}
               <Chip label={`Total ${money(invoice.total)}`} />
               <Chip color="success" variant="outlined" label={`Paid ${money(invoice.paid)}`} />
               <Chip

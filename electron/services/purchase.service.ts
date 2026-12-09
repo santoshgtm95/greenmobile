@@ -104,25 +104,31 @@ export function saveSupplier(input: SaveSupplierInput, actor: SessionUser, db: D
 // Invoices
 // -----------------------------------------------------------------------------
 
+/** The agreed amount (less refunds) while one is set, else the lines. */
+const SUBTOTAL = `COALESCE(MAX(i.agreedSubtotal - COALESCE(it.refundedValue, 0), 0), COALESCE(it.total, 0))`;
+
 /** One row per invoice with its money and delivery figures. */
 const INVOICE_FIGURES = `
   SELECT i.id, i.invoiceNo, i.supplierId, s.name AS supplierName, i.invoiceDate, i.invoiceDay,
-         i.paymentMethod, i.remark, i.discount, i.isDeleted, i.createdBy, u.fullName AS createdByName, i.createdAt,
+         i.paymentMethod, i.remark, i.discount, i.agreedSubtotal, i.isDeleted, i.createdBy,
+         u.fullName AS createdByName, i.createdAt,
          COALESCE(it.itemCount, 0) AS itemCount,
          COALESCE(it.quantity, 0) AS quantity,
          COALESCE(it.received, 0) AS receivedQty,
          COALESCE(it.refunded, 0) AS refundedQty,
          COALESCE(it.quantity, 0) - COALESCE(it.received, 0) - COALESCE(it.refunded, 0) AS pendingQty,
-         COALESCE(it.total, 0) AS subtotal,
-         MAX(COALESCE(it.total, 0) - i.discount, 0) AS total,
+         COALESCE(it.total, 0) AS linesTotal,
+         ${SUBTOTAL} AS subtotal,
+         MAX(${SUBTOTAL} - i.discount, 0) AS total,
          COALESCE(p.paid, 0) AS paid,
-         MAX(COALESCE(it.total, 0) - i.discount, 0) - COALESCE(p.paid, 0) AS remaining
+         MAX(${SUBTOTAL} - i.discount, 0) - COALESCE(p.paid, 0) AS remaining
     FROM "PurchaseInvoice" i
     JOIN "Supplier" s ON s.id = i.supplierId
     LEFT JOIN "User" u ON u.id = i.createdBy
     LEFT JOIN (SELECT invoiceId, COUNT(*) AS itemCount, SUM(quantity) AS quantity,
                       SUM(receivedQty) AS received, SUM(refundedQty) AS refunded,
-                      SUM(MAX(quantity - freeQty - refundedQty, 0) * unitCost) AS total
+                      SUM(MAX(quantity - freeQty - refundedQty, 0) * unitCost) AS total,
+                      SUM((quantity - freeQty) * unitCost - MAX(quantity - freeQty - refundedQty, 0) * unitCost) AS refundedValue
                  FROM "PurchaseInvoiceItem" GROUP BY invoiceId) it ON it.invoiceId = i.id
     LEFT JOIN (SELECT invoiceId, SUM(amount) AS paid FROM "SupplierPayment" GROUP BY invoiceId) p
            ON p.invoiceId = i.id
@@ -147,7 +153,10 @@ export interface PurchaseInvoiceRow {
   refundedQty: number;
   pendingQty: number;
   discount: number;
-  /** Sum of the lines, before the discount. */
+  /** Agreed before the products were entered; null = the sum of the lines. */
+  agreedSubtotal: number | null;
+  linesTotal: number;
+  /** Before the discount. */
   subtotal: number;
   total: number;
   paid: number;
@@ -210,7 +219,8 @@ export function listPurchaseInvoices(
     where.push('v.supplierId = ?');
     params.push(query.supplierId);
   }
-  if (query.status === 'WAITING') where.push('v.pendingQty > 0');
+  // An invoice with no products yet is still waiting for them.
+  if (query.status === 'WAITING') where.push('(v.pendingQty > 0 OR v.itemCount = 0)');
   if (query.status === 'UNPAID') where.push('v.remaining > 0');
   if (query.search) {
     where.push('(v.invoiceNo LIKE ? COLLATE NOCASE OR v.supplierName LIKE ? COLLATE NOCASE OR v.remark LIKE ? COLLATE NOCASE)');
@@ -318,13 +328,14 @@ function draftKey(p: NewPurchaseProduct): string {
 }
 
 /** New products: SKU and barcode must be free in Stocks and on other undelivered lines; a typed brand is registered. */
-function prepareDraft(p: NewPurchaseProduct, invoiceId: string, actor: SessionUser, db: Db): DraftProduct {
+function prepareDraft(p: NewPurchaseProduct, actor: SessionUser, db: Db): DraftProduct {
   const inStock = (sql: string, value: string) => db.prepare(sql).get(value);
+  // A rewrite deletes this invoice's lines first, so any left here are kept lines being added to.
   const onOrder = db.prepare(
     `SELECT json_extract(it.newProduct, '$.sku') AS sku, json_extract(it.newProduct, '$.barcode') AS barcode
        FROM "PurchaseInvoiceItem" it JOIN "PurchaseInvoice" i ON i.id = it.invoiceId
-      WHERE it.productId IS NULL AND i.isDeleted = 0 AND it.invoiceId <> ?`,
-  ).all(invoiceId) as Array<{ sku: string; barcode: string | null }>;
+      WHERE it.productId IS NULL AND i.isDeleted = 0`,
+  ).all() as Array<{ sku: string; barcode: string | null }>;
 
   if (inStock(`SELECT 1 FROM "Product" WHERE sku = ?`, p.sku) || onOrder.some((o) => o.sku === p.sku)) {
     throw errors.duplicate(`SKU "${p.sku}"`);
@@ -344,7 +355,13 @@ function prepareDraft(p: NewPurchaseProduct, invoiceId: string, actor: SessionUs
   return { ...p, brandId };
 }
 
-function insertItems(invoiceId: string, items: CreatePurchaseInvoiceInput['items'], actor: SessionUser, db: Db): void {
+function insertItems(
+  invoiceId: string,
+  items: CreatePurchaseInvoiceInput['items'],
+  actor: SessionUser,
+  db: Db,
+  firstSortOrder = 0,
+): void {
   const insert = db.prepare(
     `INSERT INTO "PurchaseInvoiceItem" (id, invoiceId, productId, newProduct, quantity, freeQty, unitCost, sellingPrice, color, sortOrder)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -365,7 +382,7 @@ function insertItems(invoiceId: string, items: CreatePurchaseInvoiceInput['items
       if ((p.colors ?? []).reduce((sum, c) => sum + c.quantity, 0) > item.quantity) {
         throw errors.validation(`The colours of "${p.name}" add up to more than its quantity.`);
       }
-      draft = prepareDraft(p, invoiceId, actor, db);
+      draft = prepareDraft(p, actor, db);
     } else if (!product.get(item.productId)) {
       throw errors.productGone();
     }
@@ -386,14 +403,14 @@ function insertItems(invoiceId: string, items: CreatePurchaseInvoiceInput['items
       item.unitCost,
       item.sellingPrice ?? draft?.sellingPrice ?? null,
       color,
-      index,
+      firstSortOrder + index,
     );
   });
 }
 
-/** The discount cannot be more than the lines add up to. */
+/** The discount cannot be more than the agreed amount, or else the lines, add up to. */
 function assertDiscount(input: CreatePurchaseInvoiceInput): void {
-  const subtotal = input.items.reduce((sum, i) => sum + (i.quantity - i.freeQty) * i.unitCost, 0);
+  const subtotal = input.agreedSubtotal || input.items.reduce((sum, i) => sum + (i.quantity - i.freeQty) * i.unitCost, 0);
   if (input.discount > subtotal) {
     throw errors.validation('The discount is more than the invoice total.', { discount: 'More than the total' });
   }
@@ -422,8 +439,8 @@ export function createPurchaseInvoice(
     const invoiceNo = input.invoiceNo ?? nextInvoiceNo(db);
     db.prepare(
       `INSERT INTO "PurchaseInvoice" (id, invoiceNo, supplierId, invoiceDate, invoiceDay, paymentMethod,
-         remark, discount, isDeleted, createdBy, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+         remark, discount, agreedSubtotal, isDeleted, createdBy, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
     ).run(
       id,
       invoiceNo,
@@ -433,6 +450,7 @@ export function createPurchaseInvoice(
       input.paymentMethod,
       input.remark ?? null,
       input.discount,
+      input.agreedSubtotal || null,
       actor.id,
       now,
       now,
@@ -445,7 +463,7 @@ export function createPurchaseInvoice(
         action: 'CREATE',
         entityName: 'PurchaseInvoice',
         entityId: id,
-        summary: `Purchase invoice ${invoiceNo} — ${input.items.length} product(s)`,
+        summary: `Purchase invoice ${invoiceNo} — ${input.items.length ? `${input.items.length} product(s)` : 'products to add later'}`,
         newValues: input,
       },
       db,
@@ -468,7 +486,7 @@ export function updatePurchaseInvoice(
     db.prepare(
       `UPDATE "PurchaseInvoice"
           SET invoiceNo = ?, supplierId = ?, invoiceDate = ?, invoiceDay = ?, paymentMethod = ?, remark = ?,
-              discount = ?, updatedAt = ?
+              discount = ?, agreedSubtotal = ?, updatedAt = ?
         WHERE id = ?`,
     ).run(
       input.invoiceNo ?? before.invoiceNo,
@@ -478,12 +496,14 @@ export function updatePurchaseInvoice(
       input.paymentMethod,
       input.remark ?? null,
       input.discount,
+      input.agreedSubtotal || null,
       nowInstant(),
       input.id,
     );
 
-    const sameLines =
-      before.items.length === input.items.length &&
+    // The existing lines unchanged, in order, with or without new ones after them.
+    const keptLines =
+      before.items.length <= input.items.length &&
       before.items.every(
         (b, i) =>
           (b.newProduct
@@ -495,9 +515,12 @@ export function updatePurchaseInvoice(
           b.unitCost === input.items[i].unitCost &&
           b.sellingPrice === (input.items[i].sellingPrice ?? input.items[i].newProduct?.sellingPrice ?? b.sellingPrice),
       );
-    if (!sameLines) {
+    if (keptLines) {
+      // Products can be added later, even after some have arrived.
+      insertItems(input.id, input.items.slice(before.items.length), actor, db, before.items.length);
+    } else {
       if (!untouched(before)) {
-        throw errors.invalidState('Products have already arrived on this invoice, so its product lines can no longer be changed.');
+        throw errors.invalidState('Products have already arrived on this invoice, so its product lines can no longer be changed. New products can still be added after them.');
       }
       db.prepare(`DELETE FROM "PurchaseInvoiceItem" WHERE invoiceId = ?`).run(input.id);
       insertItems(input.id, input.items, actor, db);

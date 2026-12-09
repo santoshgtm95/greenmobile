@@ -647,6 +647,8 @@ const purchaseInvoiceFields = {
   remark: zOptionalText,
   /** Minor units off the sum of the lines. */
   discount: zMinor.default(0),
+  /** Set when the products are entered later; it is the invoice's subtotal. */
+  agreedSubtotal: zMinor.optional(),
   items: z
     .array(
       z
@@ -670,12 +672,17 @@ const purchaseInvoiceFields = {
           (i) => (i.newProduct?.colors ?? []).reduce((sum, c) => sum + c.quantity, 0) <= i.quantity,
           'The colours add up to more than the quantity',
         ),
-    )
-    .min(1, 'Add at least one product'),
+    ),
 };
 
-export const zCreatePurchaseInvoice = z.object(purchaseInvoiceFields);
-export const zUpdatePurchaseInvoice = z.object({ id: zId, ...purchaseInvoiceFields });
+const productsOrAmount = <T extends { items: unknown[]; agreedSubtotal?: number }>(i: T) =>
+  i.items.length > 0 || (i.agreedSubtotal ?? 0) > 0;
+const productsOrAmountError = { message: 'Add at least one product or enter the subtotal', path: ['items'] };
+
+export const zCreatePurchaseInvoice = z.object(purchaseInvoiceFields).refine(productsOrAmount, productsOrAmountError);
+export const zUpdatePurchaseInvoice = z
+  .object({ id: zId, ...purchaseInvoiceFields })
+  .refine(productsOrAmount, productsOrAmountError);
 
 export const zPurchaseInvoiceListQuery = zPaging.extend({
   supplierId: zId.optional(),

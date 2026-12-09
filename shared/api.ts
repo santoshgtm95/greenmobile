@@ -1119,7 +1119,11 @@ export interface PurchaseInvoice {
   pendingQty: number;
   /** Minor units off the sum of the lines. */
   discount: number;
-  /** Sum of the lines, before the discount. */
+  /** Agreed before the products were entered; null = the sum of the lines. */
+  agreedSubtotal: number | null;
+  /** Sum of the lines (less anything refunded) */
+  linesTotal: number;
+  /** agreedSubtotal less refunds, else linesTotal; before the discount. */
   subtotal: number;
   total: number;
   paid: number;

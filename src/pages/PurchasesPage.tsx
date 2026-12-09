@@ -22,6 +22,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
@@ -49,7 +50,7 @@ const num = { fontVariantNumeric: 'tabular-nums' } as const;
 const STATUS_LABELS = { '': 'All invoices', WAITING: 'Waiting for products', UNPAID: 'Not fully paid' } as const;
 
 function invoiceStatus(row: PurchaseInvoice) {
-  if (row.pendingQty === 0) return <Chip size="small" color="success" label="Delivered" />;
+  if (row.pendingQty === 0 && row.itemCount > 0) return <Chip size="small" color="success" label="Delivered" />;
   if (row.receivedQty === 0 && row.refundedQty === 0) return <Chip size="small" label="Ordered" />;
   return <Chip size="small" color="warning" label={`${row.pendingQty} waiting`} />;
 }
@@ -248,12 +249,28 @@ export default function PurchasesPage() {
                     </TableRow>
                   )}
                   {rows.map((row) => (
-                    <TableRow key={row.id} hover onClick={() => setOpenId(row.id)} sx={{ cursor: 'pointer' }}>
+                    <TableRow
+                      key={row.id}
+                      hover
+                      onClick={() => setOpenId(row.id)}
+                      title={row.itemCount === 0 ? 'No products added yet' : undefined}
+                      sx={{
+                        cursor: 'pointer',
+                        // Paid or agreed before its products were entered.
+                        ...(row.itemCount === 0 && { bgcolor: (t) => alpha(t.palette.warning.main, 0.12) }),
+                      }}
+                    >
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatInstant(row.invoiceDate)}</TableCell>
                       <TableCell sx={{ fontFamily: 'monospace', fontWeight: 600 }}>{row.invoiceNo}</TableCell>
                       <TableCell sx={{ fontWeight: 600 }}>{row.supplierName}</TableCell>
                       <TableCell>{PURCHASE_PAYMENT_LABELS[row.paymentMethod]}</TableCell>
                       <TableCell align="right" sx={{ minWidth: 90 }}>
+                        {row.itemCount === 0 ? (
+                          <Typography variant="body2" color="warning.main">
+                            No products
+                          </Typography>
+                        ) : (
+                        <>
                         <Box sx={num}>
                           {row.receivedQty} / {row.quantity - row.refundedQty}
                         </Box>
@@ -269,6 +286,8 @@ export default function PurchasesPage() {
                           aria-label="Received"
                           sx={{ mt: 0.5, height: 4, borderRadius: 2 }}
                         />
+                        </>
+                        )}
                       </TableCell>
                       <TableCell>{invoiceStatus(row)}</TableCell>
                       <TableCell align="right" sx={num}>
