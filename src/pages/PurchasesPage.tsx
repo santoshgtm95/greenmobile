@@ -49,7 +49,11 @@ const num = { fontVariantNumeric: 'tabular-nums' } as const;
 
 const STATUS_LABELS = { '': 'All invoices', WAITING: 'Waiting for products', UNPAID: 'Not fully paid' } as const;
 
+/** Paid by an agreed amount, but the products entered don't add up to it yet. */
+const productsShort = (row: PurchaseInvoice) => row.agreedSubtotal !== null && row.linesTotal < row.subtotal;
+
 function invoiceStatus(row: PurchaseInvoice) {
+  if (row.pendingQty === 0 && productsShort(row)) return <Chip size="small" color="info" label="Products to add" />;
   if (row.pendingQty === 0 && row.itemCount > 0) return <Chip size="small" color="success" label="Delivered" />;
   if (row.receivedQty === 0 && row.refundedQty === 0) return <Chip size="small" label="Ordered" />;
   return <Chip size="small" color="warning" label={`${row.pendingQty} waiting`} />;
@@ -286,6 +290,11 @@ export default function PurchasesPage() {
                           aria-label="Received"
                           sx={{ mt: 0.5, height: 4, borderRadius: 2 }}
                         />
+                        {productsShort(row) && (
+                          <Typography variant="caption" color="info.main" sx={{ display: 'block', whiteSpace: 'nowrap' }}>
+                            Products added {money(row.linesTotal)} of {money(row.subtotal)}
+                          </Typography>
+                        )}
                         </>
                         )}
                       </TableCell>

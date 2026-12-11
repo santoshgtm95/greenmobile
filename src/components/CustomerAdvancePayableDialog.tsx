@@ -23,14 +23,21 @@ type Creditor = { name: string; account: string | null; count: number; remaining
 /** What the shop still has to pay out to customers, one line per customer, biggest amount first. */
 export default function CustomerAdvancePayableDialog({ onClose }: { onClose: () => void }) {
   const money = useMoneyFormatter();
-  // shortcut: only the 200 newest open advances (API page limit); add a grouped query if a shop ever has more.
   const open = useQuery({
     queryKey: ['bankAdvances', 'payable'],
-    queryFn: () => api.banking.listAdvances({ status: 'OPEN', page: 0, pageSize: 200 }),
+    // Every open advance, a page (the API's 200 limit) at a time.
+    queryFn: async () => {
+      const rows = [];
+      for (let page = 0; ; page++) {
+        const result = await api.banking.listAdvances({ status: 'OPEN', page, pageSize: 200 });
+        rows.push(...result.rows);
+        if (rows.length >= result.total || result.rows.length === 0) return rows;
+      }
+    },
   });
 
   const byCustomer = new Map<string, Creditor>();
-  for (const row of open.data?.rows ?? []) {
+  for (const row of open.data ?? []) {
     const name = (row.fromName || row.fromAccountName || 'Unknown').trim();
     const key = name.toLowerCase();
     const creditor = byCustomer.get(key) ?? { name, account: null, count: 0, remaining: 0 };

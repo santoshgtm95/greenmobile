@@ -297,9 +297,17 @@ describe('purchase invoices', () => {
     const edit = { id: invoice.id, invoiceNo: invoice.invoiceNo, ...head, agreedSubtotal: 10000 };
     invoice = updatePurchaseInvoice({ ...edit, items: [line(4)] }, actor, ctx.db);
     invoice = receivePurchaseItems({ invoiceId: invoice.id, items: [{ itemId: invoice.items[0].id, quantity: 4 }] }, actor, ctx.db);
+    // All entered products arrived, but they cover 4000 of 10000: still waiting.
+    const waiting = () => listPurchaseInvoices({ status: 'WAITING', page: 0, pageSize: 50 }, ctx.db).total;
+    expect(invoice.pendingQty).toBe(0);
+    expect(waiting()).toBe(1);
     invoice = updatePurchaseInvoice({ ...edit, items: [line(4), line(6)] }, actor, ctx.db);
     expect(invoice).toMatchObject({ linesTotal: 10000, subtotal: 10000, remaining: 0, pendingQty: 6 });
     expect(invoice.items.map((i) => i.quantity)).toEqual([4, 6]);
+    // Products worth more than the agreed amount are refused.
+    expect(() => updatePurchaseInvoice({ ...edit, items: [line(4), line(6), line(1)] }, actor, ctx.db)).toThrow(/agreed/);
+    invoice = receivePurchaseItems({ invoiceId: invoice.id, items: [{ itemId: invoice.items[1].id, quantity: 6 }] }, actor, ctx.db);
+    expect(waiting()).toBe(0); // everything entered and arrived
 
     // A refunded unit comes off the agreed amount.
     invoice = returnPurchaseItem(

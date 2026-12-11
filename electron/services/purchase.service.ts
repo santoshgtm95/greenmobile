@@ -219,8 +219,10 @@ export function listPurchaseInvoices(
     where.push('v.supplierId = ?');
     params.push(query.supplierId);
   }
-  // An invoice with no products yet is still waiting for them.
-  if (query.status === 'WAITING') where.push('(v.pendingQty > 0 OR v.itemCount = 0)');
+  // An invoice whose products don't yet add up to its agreed amount is still waiting for them.
+  if (query.status === 'WAITING') {
+    where.push('(v.pendingQty > 0 OR v.itemCount = 0 OR (v.agreedSubtotal IS NOT NULL AND v.linesTotal < v.subtotal))');
+  }
   if (query.status === 'UNPAID') where.push('v.remaining > 0');
   if (query.search) {
     where.push('(v.invoiceNo LIKE ? COLLATE NOCASE OR v.supplierName LIKE ? COLLATE NOCASE OR v.remark LIKE ? COLLATE NOCASE)');
@@ -410,7 +412,13 @@ function insertItems(
 
 /** The discount cannot be more than the agreed amount, or else the lines, add up to. */
 function assertDiscount(input: CreatePurchaseInvoiceInput): void {
-  const subtotal = input.agreedSubtotal || input.items.reduce((sum, i) => sum + (i.quantity - i.freeQty) * i.unitCost, 0);
+  const linesTotal = input.items.reduce((sum, i) => sum + (i.quantity - i.freeQty) * i.unitCost, 0);
+  if (input.agreedSubtotal && linesTotal > input.agreedSubtotal) {
+    throw errors.validation('The products add up to more than the subtotal agreed with the supplier.', {
+      agreedSubtotal: 'Less than the products',
+    });
+  }
+  const subtotal = input.agreedSubtotal || linesTotal;
   if (input.discount > subtotal) {
     throw errors.validation('The discount is more than the invoice total.', { discount: 'More than the total' });
   }

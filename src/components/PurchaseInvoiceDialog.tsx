@@ -155,6 +155,7 @@ export default function PurchaseInvoiceDialog({
   const filled = lines.filter(isFilled);
   const linesTotal = filled.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
   const subtotal = agreedSubtotal || linesTotal;
+  const overAgreed = agreedSubtotal > 0 && linesTotal > agreedSubtotal;
   const discountAmount = discountPct !== null ? Math.round((subtotal * (Number(discountPct) || 0)) / 100) : discount;
   const total = subtotal - discountAmount;
 
@@ -205,6 +206,7 @@ export default function PurchaseInvoiceDialog({
     supplierId &&
     invoiceAt &&
     (filled.length > 0 || agreedSubtotal > 0) &&
+    !overAgreed &&
     total >= 0 &&
     !filled.some(needsColor) &&
     filled.every((l) => l.productId || newColorsTotal(l) <= l.quantity + l.freeQty) &&
@@ -354,8 +356,11 @@ export default function PurchaseInvoiceDialog({
               size="small"
               value={agreedSubtotal}
               onChange={setAgreedSubtotal}
+              error={overAgreed}
               helperText={
-                agreedSubtotal
+                overAgreed
+                  ? `Products add up to ${money(linesTotal)}, more than the agreed ${money(agreedSubtotal)}`
+                  : agreedSubtotal
                   ? `Products added so far: ${money(linesTotal)}${linesTotal === agreedSubtotal ? ' ✓' : ''}`
                   : 'Optional: enter it to pay now and add the products later'
               }
