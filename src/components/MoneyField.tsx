@@ -7,6 +7,8 @@ type MoneyFieldProps = Omit<TextFieldProps, 'value' | 'onChange' | 'type'> & {
   /** Minor units. */
   value: number;
   onChange: (minor: number) => void;
+  /** Show 0 as an empty box (pair with a placeholder). */
+  blankZero?: boolean;
 };
 
 /**
@@ -16,18 +18,20 @@ type MoneyFieldProps = Omit<TextFieldProps, 'value' | 'onChange' | 'type'> & {
  * Reformatting on every keystroke would fight the user (typing "10." would snap
  * to "10.00"), so the display string is only normalised on blur.
  */
-export default function MoneyField({ value, onChange, helperText, ...props }: MoneyFieldProps) {
+export default function MoneyField({ value, onChange, helperText, blankZero, ...props }: MoneyFieldProps) {
   const { data: settings } = useSettings();
   const currency = settings?.currency ?? 'THB';
+  const format = (minor: number) => (blankZero && minor === 0 ? '' : formatMoney(minor, currency, { grouping: false }));
 
-  const [text, setText] = useState(() => formatMoney(value, currency, { grouping: false }));
+  const [text, setText] = useState(() => format(value));
   const [focused, setFocused] = useState(false);
 
   // Follow external changes (form reset, a different row being edited) unless
   // the user is mid-edit.
   useEffect(() => {
-    if (!focused) setText(formatMoney(value, currency, { grouping: false }));
-  }, [value, currency, focused]);
+    if (!focused) setText(format(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, currency, focused, blankZero]);
 
   return (
     <TextField
@@ -50,7 +54,7 @@ export default function MoneyField({ value, onChange, helperText, ...props }: Mo
         setFocused(false);
         const minor = parseMoney(text) ?? 0;
         onChange(minor);
-        setText(formatMoney(minor, currency, { grouping: false }));
+        setText(format(minor));
         props.onBlur?.(e);
       }}
       slotProps={{

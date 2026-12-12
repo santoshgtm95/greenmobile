@@ -178,7 +178,7 @@ function CategoryNode({
             onSelect={onSelect}
           />
         ))}
-        {[...brands].map(([brandId, brand]) => (
+        {[...brands].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([brandId, brand]) => (
           <BrandNode
             key={brandId}
             depth={category.depth + 1}

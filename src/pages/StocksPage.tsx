@@ -75,6 +75,9 @@ const TABS = [
 
 type TabValue = (typeof TABS)[number]['value'];
 
+const TREE_WIDTH_KEY = 'stocks.categoryTreeWidth';
+const clampTreeWidth = (w: number) => Math.min(720, Math.max(200, w));
+
 export default function StocksPage() {
   const { can } = useAuth();
   const money = useMoneyFormatter();
@@ -83,6 +86,8 @@ export default function StocksPage() {
   const navigate = useNavigate();
   const { tab } = useParams<{ tab?: string }>();
   const active: TabValue = TABS.some((entry) => entry.value === tab) ? (tab as TabValue) : 'products';
+  const [treeWidth, setTreeWidth] = useState(() => clampTreeWidth(Number(localStorage.getItem(TREE_WIDTH_KEY)) || 320));
+  useEffect(() => localStorage.setItem(TREE_WIDTH_KEY, String(treeWidth)), [treeWidth]);
 
   // Paint the page first; the product table is rendered in a transition just after,
   // so the sidebar click opens Stocks at once instead of waiting for the rows.
@@ -529,12 +534,46 @@ export default function StocksPage() {
             )}
           </Stack>
 
-          <Box sx={{ width: { md: 240, lg: 320 }, flexShrink: 0, position: { md: 'sticky' }, top: { md: 88 } }}>
+          <Box sx={{ width: { md: treeWidth }, flexShrink: 0, position: { md: 'sticky' }, top: { md: 88 } }}>
             <CategoryTree
               categories={categories.data ?? []}
               includeInactive={includeInactive}
               selection={selection}
               onSelect={select}
+            />
+            {/* Drag (or arrow keys) to widen the tree; it sits left of the list, so the handle is on its right edge. */}
+            <Box
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize categories"
+              tabIndex={0}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                const startX = e.clientX;
+                const start = treeWidth;
+                const move = (ev: PointerEvent) => setTreeWidth(clampTreeWidth(start + ev.clientX - startX));
+                const up = () => {
+                  window.removeEventListener('pointermove', move);
+                  window.removeEventListener('pointerup', up);
+                };
+                window.addEventListener('pointermove', move);
+                window.addEventListener('pointerup', up);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') setTreeWidth((w) => clampTreeWidth(w - 20));
+                if (e.key === 'ArrowRight') setTreeWidth((w) => clampTreeWidth(w + 20));
+              }}
+              sx={{
+                display: { xs: 'none', md: 'block' },
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                right: -12,
+                width: 8,
+                borderRadius: 1,
+                cursor: 'col-resize',
+                '&:hover, &:focus-visible': { bgcolor: 'primary.light', opacity: 0.5, outline: 'none' },
+              }}
             />
           </Box>
         </Stack>

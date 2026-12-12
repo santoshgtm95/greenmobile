@@ -6,8 +6,10 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
   DialogActions,
   DialogContent,
+  DialogTitle,
   Divider,
   IconButton,
   MenuItem,
@@ -27,6 +29,7 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import SaveIcon from '@mui/icons-material/Save';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
@@ -68,6 +71,7 @@ export default function ServiceDetailDialog({
   const [partPickerOpen, setPartPickerOpen] = useState(false);
   const [delivering, setDelivering] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [leftOverWarning, setLeftOverWarning] = useState(false);
 
   // One amount per line: what the customer is charged. For anything bought for the
   // job (a part, an outside repair, tax) it is also what the shop pays, from cash or a bank.
@@ -98,10 +102,14 @@ export default function ServiceDetailDialog({
   // Changing what is already on the order (diagnosis, removing a part).
   const edit = can('services.edit');
 
-  // Starts at what would otherwise be given back, so keeping it as our charge is one click.
-  const giveBack = order && order.finalCost > 0 ? Math.max(0, order.amountPaid - order.finalCost) : 0;
+  // The customer may pay up to the estimate before the lines add up to it (the server allows the same).
+  const payable = order ? Math.max(order.balance, order.estimatedCost - order.amountPaid) : 0;
+  const paidOver = order ? order.amountPaid > order.finalCost : false;
+  // Starts at what is left of the payment (or the estimate) after the lines, so keeping it as our charge is one click.
+  const leftOver =
+    order && order.finalCost > 0 ? Math.max(0, Math.max(order.amountPaid, order.estimatedCost) - order.finalCost) : 0;
   const [serviceCharge, setServiceCharge] = useState(0);
-  useEffect(() => setServiceCharge(giveBack), [giveBack]);
+  useEffect(() => setServiceCharge(leftOver), [leftOver]);
 
   // Follow the server's diagnosis unless the user is mid-edit.
   useEffect(() => {
@@ -179,15 +187,17 @@ export default function ServiceDetailDialog({
     mutationFn: () =>
       api.services.addPayment({
         serviceOrderId,
-        amount: payment.amount,
+        // What the customer handed over beyond what can be taken is change, not a payment.
+        amount: Math.min(payment.amount, payable),
         paymentMethod: payment.paymentMethod,
         shopAccountId: payment.paymentMethod === 'CASH' ? undefined : payment.shopAccountId,
         referenceNumber: payment.referenceNumber.trim() || undefined,
         notes: undefined,
       }),
     onSuccess: () => {
+      const change = payment.amount - payable;
       setPayment({ amount: 0, paymentMethod: 'CASH', shopAccountId: '', referenceNumber: '' });
-      succeed('Payment recorded.');
+      succeed(change > 0 ? `Payment recorded. Give ${money(change)} change.` : 'Payment recorded.');
     },
     onError: fail('Unable to record that payment.'),
   });
@@ -487,12 +497,17 @@ export default function ServiceDetailDialog({
                   </Stack>
                 ))}
 
-                {editable && manage && order.balance > 0 && (
+                {editable && manage && payable > 0 && (
                   <Stack direction="row" spacing={1} sx={{ mt: 2, alignItems: 'flex-start' }}>
                     <MoneyField
                       label="Take payment"
                       value={payment.amount}
                       onChange={(v) => setPayment((f) => ({ ...f, amount: v }))}
+                      helperText={
+                        payment.amount > payable
+                          ? `Records ${money(payable)}. Change to give: ${money(payment.amount - payable)}`
+                          : `Up to ${money(payable)}${payable > order.balance ? ' (the estimate)' : ''}`
+                      }
                     />
                     <TextField
                       select
@@ -523,7 +538,7 @@ export default function ServiceDetailDialog({
                     </Button>
                   </Stack>
                 )}
-                {editable && manage && order.balance > 0 &&
+                {editable && manage && payable > 0 &&
                   (payment.paymentMethod !== 'CASH' ? (
                     <ShopAccountSelect
                       label="Received into"
@@ -562,7 +577,7 @@ export default function ServiceDetailDialog({
                     <Row label="Still owing" value={money(order.balance)} bold tone="error" />
                   ) : order.amountPaid > order.finalCost ? (
                     <Row
-                      label="To give back"
+                      label="Left over (given back on delivery unless kept below)"
                       value={money(order.amountPaid - order.finalCost)}
                       bold
                       tone="warning"
@@ -577,7 +592,11 @@ export default function ServiceDetailDialog({
                         label="Our service charges"
                         value={serviceCharge}
                         onChange={setServiceCharge}
-                        helperText="Kept from what the customer paid; added as a labour line"
+                        helperText={
+                          paidOver
+                            ? 'Kept from the left over; added as a labour line'
+                            : 'What is left of the estimate after the lines above; added as a labour line'
+                        }
                         sx={{ flex: 1 }}
                       />
                       <Button
@@ -652,7 +671,10 @@ export default function ServiceDetailDialog({
                     // Delivering and cancelling settle the money first, each in its own small dialog.
                     onClick={() =>
                       next === 'DELIVERED'
-                        ? setDelivering(true)
+                        ? // A left over means no service charge was added; it would go back to the customer.
+                          order.finalCost > 0 && paidOver
+                          ? setLeftOverWarning(true)
+                          : setDelivering(true)
                         : next === 'CANCELLED'
                           ? setCancelling(true)
                           : changeStatus.mutate(next)
@@ -679,6 +701,60 @@ export default function ServiceDetailDialog({
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
 
+      {leftOverWarning && order && (
+        <Dialog open maxWidth="xs" fullWidth onClose={() => setLeftOverWarning(false)}>
+          <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <WarningAmberIcon color="warning" />
+            Service charge not added
+          </DialogTitle>
+          <DialogContent>
+            <Alert severity="warning">
+              The customer paid {money(order.amountPaid)}, but the job comes to {money(order.finalCost)}.{' '}
+              <b>{money(order.amountPaid - order.finalCost)}</b> is left over and will be given back to the
+              customer on delivery.
+            </Alert>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+              Keep it as our service charge, or give it back and deliver.
+            </Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setLeftOverWarning(false)}>Go back</Button>
+            <Button
+              color="warning"
+              onClick={() => {
+                setLeftOverWarning(false);
+                setDelivering(true);
+              }}
+            >
+              Give back and deliver
+            </Button>
+            <Button
+              variant="contained"
+              disabled={addItem.isPending}
+              onClick={() =>
+                addItem.mutate(
+                  {
+                    description: 'Service charge',
+                    quantity: 1,
+                    sellingPrice: order.amountPaid - order.finalCost,
+                    type: 'LABOR',
+                  },
+                  {
+                    // Wait for the job to reload so the deliver dialog sees the new charge.
+                    onSuccess: async () => {
+                      await job.refetch();
+                      setLeftOverWarning(false);
+                      setDelivering(true);
+                    },
+                  },
+                )
+              }
+            >
+              Keep {money(order.amountPaid - order.finalCost)} and deliver
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
       {delivering && detail && (
         <ServiceDeliverDialog
           detail={detail}

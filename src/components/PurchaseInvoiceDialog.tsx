@@ -78,7 +78,7 @@ const emptyLine = (): Line => ({
   description: '',
   unitCost: 0,
   sellingPrice: 0,
-  quantity: 1,
+  quantity: 0,
   freeQty: 0,
   color: '',
   colorOptions: [],
@@ -210,7 +210,7 @@ export default function PurchaseInvoiceDialog({
     total >= 0 &&
     !filled.some(needsColor) &&
     filled.every((l) => l.productId || newColorsTotal(l) <= l.quantity + l.freeQty) &&
-    filled.every((l) => l.quantity > 0);
+    filled.every((l) => l.quantity > 0 && l.unitCost > 0);
 
   return (
     <MovementDialog
@@ -678,18 +678,19 @@ function ProductRow({
         )}
       </TableCell>
       <TableCell>
-        <MoneyField size="small" disabled={locked} value={line.unitCost} onChange={(v) => onChange({ unitCost: v })} />
+        <MoneyField size="small" disabled={locked} value={line.unitCost} onChange={(v) => onChange({ unitCost: v })} blankZero placeholder="0" slotProps={{ input: { endAdornment: null } }} />
       </TableCell>
       <TableCell>
-        <MoneyField size="small" disabled={locked} value={line.sellingPrice} onChange={(v) => onChange({ sellingPrice: v })} />
+        <MoneyField size="small" disabled={locked} value={line.sellingPrice} onChange={(v) => onChange({ sellingPrice: v })} blankZero placeholder="0" slotProps={{ input: { endAdornment: null } }} />
       </TableCell>
       <TableCell>
         <TextField
           type="number"
           size="small"
           disabled={locked}
-          value={line.quantity}
-          onChange={(e) => onChange({ quantity: Math.max(1, Math.floor(Number(e.target.value)) || 1) })}
+          placeholder="Qty"
+          value={line.quantity || ''}
+          onChange={(e) => onChange({ quantity: Math.max(0, Math.floor(Number(e.target.value)) || 0) })}
           slotProps={{ htmlInput: { min: 1, style: { textAlign: 'right' } } }}
         />
       </TableCell>
@@ -698,7 +699,8 @@ function ProductRow({
           type="number"
           size="small"
           disabled={locked}
-          value={line.freeQty}
+          placeholder="0"
+          value={line.freeQty || ''}
           onChange={(e) => onChange({ freeQty: Math.max(0, Math.floor(Number(e.target.value)) || 0) })}
           slotProps={{ htmlInput: { min: 0, style: { textAlign: 'right' } } }}
         />

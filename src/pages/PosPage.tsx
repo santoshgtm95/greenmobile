@@ -86,12 +86,33 @@ export default function PosPage() {
     queryFn: () => api.categories.list({ includeInactive: false }),
   });
 
+  // Brand chip, offered once the picked category has no sub categories.
+  const [brandId, setBrandId] = useState<string | undefined>();
+  useEffect(() => setBrandId(undefined), [categoryId]);
+  const isLeaf = !!categoryId && !(categories.data ?? []).some((c) => c.parentId === categoryId);
+  const categoryProducts = useQuery({
+    queryKey: ['pos-brands', categoryId],
+    enabled: isLeaf,
+    // shortcut: brands come from the first 200 in-stock products, move to a brands-by-category query if a category outgrows that.
+    queryFn: () =>
+      api.products.list({ categoryId, lowStockOnly: false, inStockOnly: true, includeInactive: false, page: 0, pageSize: 200 }),
+  });
+  const brands = new Map<string, { name: string; count: number }>();
+  if (isLeaf) {
+    for (const p of categoryProducts.data?.rows ?? []) {
+      if (!p.brandId) continue;
+      const b = brands.get(p.brandId);
+      brands.set(p.brandId, { name: p.brandName ?? '', count: (b?.count ?? 0) + 1 });
+    }
+  }
+
   const results = useQuery({
-    queryKey: ['pos-search', debouncedSearch, categoryId],
+    queryKey: ['pos-search', debouncedSearch, categoryId, brandId],
     queryFn: () =>
       api.products.list({
         search: debouncedSearch || undefined,
         categoryId,
+        brandId,
         lowStockOnly: false,
         inStockOnly: true,
         includeInactive: false,
@@ -407,6 +428,43 @@ export default function PosPage() {
               })}
             </Stack>
           ))}
+          {brands.size > 0 && (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
+              sx={{
+                overflowX: 'auto',
+                flexShrink: 0,
+                pb: 0.25,
+                scrollbarWidth: 'thin',
+                '& .MuiChip-root': { fontWeight: 600, borderRadius: 2, flexShrink: 0 },
+              }}
+            >
+              <Chip
+                label="All brands"
+                color={!brandId ? 'secondary' : 'default'}
+                variant={!brandId ? 'filled' : 'outlined'}
+                onClick={() => setBrandId(undefined)}
+              />
+              {[...brands].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([id, b]) => (
+                <Chip
+                  key={id}
+                  label={
+                    <>
+                      {b.name}
+                      <Box component="span" sx={{ ml: 0.75, opacity: 0.6, fontWeight: 500 }}>
+                        {b.count}
+                      </Box>
+                    </>
+                  }
+                  color={brandId === id ? 'secondary' : 'default'}
+                  variant={brandId === id ? 'filled' : 'outlined'}
+                  onClick={() => setBrandId(brandId === id ? undefined : id)}
+                />
+              ))}
+            </Stack>
+          )}
 
           <Paper
             sx={{

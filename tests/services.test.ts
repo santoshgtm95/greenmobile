@@ -562,8 +562,28 @@ describe('payments (spec §23)', () => {
     expect(error?.fields?.amount).toBeTruthy();
   });
 
+  it('takes the full estimate before the lines add up to it', () => {
+    const { order } = intake({ estimate: 18_000 });
+    addServiceItem(
+      { serviceOrderId: order.id, productId: undefined, description: 'Labour', quantity: 1, unitCost: 0, sellingPrice: 11_600, type: 'LABOR' },
+      actor,
+      ctx.db,
+    );
+    const pay = (amount: number) =>
+      addServicePayment(
+        { serviceOrderId: order.id, amount, paymentMethod: 'CASH', referenceNumber: undefined, notes: undefined },
+        actor,
+        ctx.db,
+      );
+    expect(() => pay(18_001)).toThrow(/can be taken/);
+    const current = pay(18_000);
+    expect(current.order.amountPaid).toBe(18_000);
+    expect(current.order.balance).toBe(0);
+    expect(() => pay(1)).toThrow(/paid in full/);
+  });
+
   it('refuses a payment on a job that is already settled', () => {
-    const { order } = intake();
+    const { order } = intake({ estimate: 100_000 });
     addServiceItem(
       { serviceOrderId: order.id, productId: undefined, description: 'Labour', quantity: 1, unitCost: 0, sellingPrice: 100_000, type: 'LABOR' },
       actor,

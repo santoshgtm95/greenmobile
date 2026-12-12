@@ -19,7 +19,7 @@ import { getDatabase, transaction } from '../database/connection';
 import { newId } from '../utils/id';
 import { nowInstant, businessDay } from '../../shared/datetime';
 import { errors } from '../../shared/errors';
-import { addMoney, multiplyMoney, subtractMoney } from '../../shared/money';
+import { addMoney, formatMoney, multiplyMoney, subtractMoney } from '../../shared/money';
 import { recordAudit } from './audit.service';
 import { nextNumber } from './sequence.service';
 import { moveMoney } from './money.service';
@@ -651,16 +651,17 @@ export function addServicePayment(
       throw errors.invalidState('This job was cancelled. No further payment can be taken.');
     }
 
-    // Taking more than is owed would leave the books showing a liability that
-    // does not exist; the counter should give change instead.
-    if (order.balance > 0 && input.amount > order.balance) {
-      throw errors.validation(
-        `Only ${order.balance} is still owing on this job. Enter that or less.`,
-        { amount: 'More than the outstanding balance' },
-      );
-    }
-    if (order.balance === 0) {
+    // The customer may pay up to the estimate before the lines add up to it; the
+    // leftover becomes our service charge or is given back on delivery. Beyond that, give change.
+    const payable = Math.max(order.balance, order.estimatedCost - order.amountPaid);
+    if (payable <= 0) {
       throw errors.invalidState('This job is already paid in full.');
+    }
+    if (input.amount > payable) {
+      throw errors.validation(
+        `Only ${formatMoney(payable)} can be taken on this job. Enter that or less and give change.`,
+        { amount: 'More than is owed' },
+      );
     }
 
     addPaymentInternal({ ...input, isDeposit: false }, actor, db);
@@ -765,7 +766,7 @@ export function changeServiceStatus(
     // less any part the shop keeps as a cancellation charge. Costs already paid out stay spent.
     const keep = input.status === 'CANCELLED' ? (input.keepAmount ?? 0) : 0;
     if (keep > order.amountPaid) {
-      throw errors.validation(`Only ${order.amountPaid} was paid. Keep that or less.`, {
+      throw errors.validation(`Only ${formatMoney(order.amountPaid)} was paid. Keep that or less.`, {
         keepAmount: 'More than the customer paid',
       });
     }
@@ -803,7 +804,7 @@ export function changeServiceStatus(
     const settled = getServiceOrder(input.serviceOrderId, db).order;
     if (input.status === 'DELIVERED' && settled.balance > 0) {
       throw errors.invalidState(
-        `${settled.balance} is still owing on this job. Take the payment to mark it delivered.`,
+        `${formatMoney(settled.balance)} is still owing on this job. Take the payment to mark it delivered.`,
       );
     }
 
